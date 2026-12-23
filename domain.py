@@ -155,18 +155,76 @@ def edit_member(d, op, a, at):
     return i
 
 
-def transition(original, address, op, a, at):
+def reviewer_id(t):
+    """Ordinary tasks are reviewed by the requester. Self tasks need a separate person."""
+    return t.get('reviewer') if t['r']==t['a'] else t['r']
+
+
+def active_member(d, i):
+    return type(i) is int and 0 <= i < len(d['members']) and d['members'][i]['enabled']
+
+
+def selected_reviewer(d, value, assignee):
+    check(value not in (None,''),'본인 업무를 검토할 직원을 선택하세요.')
+    reviewer=number(value)
+    check(reviewer!=assignee,'담당자는 본인 업무를 검토할 수 없습니다.')
+    check(active_member(d,reviewer),'사용 중인 다른 직원을 검토자로 선택하세요.')
+    return reviewer
+
+
+def child_index(d, parent, raw):
+    if raw in (None,''):
+        return None
+    index=number(raw)
+    labels=d.get('subprojects',{}).get(str(parent),[])
+    check(0<=index<len(labels),'선택한 프로젝트의 하위 메뉴를 확인하세요.')
+    return index
+
+
+def project_label(d,t):
+    base=d['projects'][t['p']]
+    if t.get('child') is None:
+        return base
+    return base+' › '+d['subprojects'][str(t['p'])][t['child']]
+
+
+def transition(original, address, op, a, at, *, replay=False):
     """Copy first so failed validation never leaves a partial update."""
     check(isinstance(a,dict) and op in OPS)
     actor = identify(original, address)
     d = copy.deepcopy(original)
     d['rev'] += 1
+    if replay and a.get('_format')==2:
+        d['reviewRequired']=True
     result = {}
+    if op=='member' and a.get('kind')=='desktopRelease':
+        # This event shares the administrator-only channel already enforced in RTDB.
+        from updates import release_info,version,UpdateError
+        check(actor==0,'관리자만 업데이트를 배포할 수 있습니다.')
+        try:
+            release=release_info(a.get('path'),a.get('sha256'))
+            check('release' not in d or version(release['version'])>version(d['release']['version']),
+                  '이미 배포된 버전보다 높은 버전을 선택하세요.')
+        except UpdateError as exc:
+            raise Error(str(exc)) from None
+        d['release']=release
+        return d,dict(released=release['version'])
     if op in ADMIN:
         check(actor == 0)
         result['member'] = edit_member(d, op, a, at)
         return d, result
     if op == 'newProject':
+        if 'parent' in a:
+            parent=number(a['parent'])
+            check(0<=parent<len(d['projects']),'상위 프로젝트를 확인하세요.')
+            label=text(a.get('label'),30)
+            children=d.setdefault('subprojects',{}).setdefault(str(parent),[])
+            check(len(children)<2,'프로젝트마다 하위 메뉴는 최대 2개까지 만들 수 있습니다.')
+            check(label not in ('전체','미분류') and label!=d['projects'][parent],
+                  '상위 프로젝트, 전체, 미분류와 다른 이름을 입력하세요.')
+            check(all(v.casefold()!=label.casefold() for v in children),'이미 등록한 하위 메뉴입니다.')
+            children.append(label)
+            return d,dict(parent=parent,child=len(children)-1)
         label = text(a.get('label'), 40)
         check(label not in d['projects'], '이미 등록한 프로젝트입니다.')
         d['projects'].append(label)
@@ -180,6 +238,15 @@ def transition(original, address, op, a, at):
         body = text(a.get('body'))
         t = dict(id=1+len(d['tasks']),title=title,body=body,p=p,r=r,a=person,s=0,
                  due='',today='',feedback='',round=0,created=at,events=[],outputs=[],version=0)
+        t['child']=child_index(d,p,a.get('child'))
+        if r==person:
+            if replay and 'reviewer' not in a:
+                # Preserve prior task IDs on replay. Open, unassigned work needs a reviewer.
+                t['reviewer']=None
+            else:
+                t['reviewer']=selected_reviewer(d,a.get('reviewer'),person)
+        else:
+            check(a.get('reviewer') in (None,''),'요청 업무는 요청자가 검토합니다.')
         d['tasks'].insert(0,t)
     else:
         t = task(d,number(a.get('id')))
@@ -187,16 +254,39 @@ def transition(original, address, op, a, at):
     t['version'] += 1
     result['id'] = t['id']
     s, assignee, requester = t['s'], actor == t['a'], actor == t['r']
+    reviewer=reviewer_id(t)
+    personal=t['r']==t['a']
+    # Only preserve historical completions from before the review requirement.
+    historical=(replay and personal and reviewer is None and not d.get('reviewRequired'))
+    may_review=(actor==reviewer and not assignee) or (historical and assignee)
     def log(what, detail=''):
         t['events'].append(dict(at=at,who=actor,what=what,detail=detail))
     if op == 'new':
         proxy = '' if requester else ' · 요청자 '+d['people'][t['r']]+' 대리 등록'
-        log('업무 요청', d['people'][t['a']]+' 담당'+proxy)
+        if personal and reviewer is not None:
+            log('본인 업무 등록', d['people'][t['a']]+' 담당 · '+d['people'][reviewer]+' 검토'+proxy)
+        else:
+            log('업무 요청', d['people'][t['a']]+' 담당'+proxy)
         due(t,a.get('due',''),at,actor,'요청자',who=t['r'])
     elif op == 'ack':
         check(assignee and s == 0)
         t['s'] = 1
         log('내용 확인 완료')
+    elif op=='change' and 'child' in a:
+        check(assignee or requester or actor==0,'담당자, 요청자, 관리자만 업무를 분류할 수 있습니다.')
+        check('due' not in a and 'reviewer' not in a,'하위 메뉴는 별도로 변경하세요.')
+        child=child_index(d,t['p'],a['child'])
+        check(t.get('child')!=child,'현재와 다른 하위 메뉴를 선택하세요.')
+        labels=d.get('subprojects',{}).get(str(t['p']),[])
+        previous='미분류' if t.get('child') is None else labels[t['child']]
+        t['child']=child
+        log('하위 메뉴 변경',previous+' → '+('미분류' if child is None else labels[child]))
+    elif op=='change' and 'reviewer' in a:
+        check(personal and (assignee or actor==0) and s<4)
+        check(not active_member(d,reviewer),'지정된 검토자가 사용 중입니다.')
+        check('due' not in a,'마감일은 별도로 변경하세요.')
+        t['reviewer']=selected_reviewer(d,a['reviewer'],t['a'])
+        log('검토자 지정',d['people'][t['reviewer']])
     elif op in ('begin','change'):
         check((op == 'begin' and s == 1 and assignee) or
               (op == 'change' and s < 3 and (assignee or requester)))
@@ -212,26 +302,41 @@ def transition(original, address, op, a, at):
         log('오늘 업무로 지정' if t['today'] else '오늘 업무에서 제외')
     elif op == 'submit':
         check(assignee and s == 2)
+        check(not personal or active_member(d,reviewer) or historical,
+              '검토자를 먼저 지정하세요. 사용 중인 다른 직원이 필요합니다.')
         memo = text(a.get('memo',''),2500,False)
         check(memo,'상세 내용에 업무 처리 결과를 입력해 주세요.')
         link = folder(a.get('link',''))
-        t['outputs'].append(dict(at=at,round=t['round'],link=link,memo=memo,due=t['due']))
+        t['outputs'].append(dict(at=at,round=t['round'],link=link,memo=memo,due=t['due'],reviewer=reviewer))
         t.update(s=3,today='')
         log(f"업무 제출 · {t['round']+1}차", '상세 내용과 폴더 주소 등록' if link else '상세 내용 등록')
     elif op == 'feedback':
-        check(requester and s == 3)
+        check(may_review and s == 3,'지정된 검토자만 피드백을 보낼 수 있습니다.')
         t.update(s=0,round=t['round']+1,today='',feedback=text(a.get('feedback')),due='')
         log(f"피드백 {t['round']}회 · 재요청",t['feedback'])
-        due(t,a.get('due',''),at,actor,'요청자')
+        due(t,a.get('due',''),at,actor,'검토자' if personal and reviewer is not None else '요청자')
     elif op == 'finish':
-        check(requester and s == 3)
+        check(may_review and s == 3,'지정된 검토자만 최종 마감할 수 있습니다.')
         t['s'] = 4
         log('최종 마감','검토 완료')
     return d, result
 
 
 def notifications(d, me):
-    return [dict(key=f"{t['id']}.{t['round']}", id=t['id'], title=t['title'], sender=d['people'][t['r']],
-                 project=d['projects'][t['p']], due=t['due'], round=t['round'])
-            for t in d['tasks'] if t['a']==me and t['r'] != me and t['s']==0]
+    items=[]
+    for t in d['tasks']:
+        review=reviewer_id(t)
+        key=f"{t['id']}.{t['round']}"
+        if t['s']==3 and me==review and me!=t['a']:
+            kind='review'
+            sender=t['a']
+            key='review.'+key+'.'+str(me)
+        elif t['s']==0 and t['a']==me and (t['r']!=me or t['round']>0):
+            kind='feedback' if t['round'] else 'request'
+            sender=next((e['who'] for e in reversed(t['events']) if e['what'].endswith('재요청')),t['r'])
+        else:
+            continue
+        items.append(dict(key=key,id=t['id'],kind=kind,title=t['title'],sender=d['people'][sender],
+                          project=project_label(d,t),due=t['due'],round=t['round']))
+    return items
 

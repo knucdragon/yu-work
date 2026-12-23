@@ -13,6 +13,7 @@ import tkinter as tk
 from tkinter import messagebox
 import urllib.request
 import webbrowser
+import updates
 
 from service import BASE, WEB, HOME, Desktop, load_config, serve
 
@@ -93,6 +94,7 @@ class Shell:
         self.root,self.app,self.server=root,app,server
         self.active=None
         self.pending=[]
+        self.upgrade=None
         root.withdraw()
         root.title('YU Work')
         root.configure(bg='white')
@@ -152,7 +154,10 @@ class Shell:
             return tk.Label(parent,text=value,bg='white',fg=color,font=('Malgun Gothic',size,'bold' if bold else 'normal'),anchor='w',justify='left',wraplength=334)
         head=tk.Frame(panel,bg='white')
         head.pack(fill='x')
-        label(head,'YU Work     '+('알림 미리보기' if item.get('preview') else '새 업무 요청' if not item['round'] else f"피드백 {item['round']}회 · 수정 요청"),'#153974',10,True).pack(side='left')
+        heading=('알림 미리보기' if item.get('preview') else
+                 '결과물 검토 요청' if item.get('kind')=='review' else
+                 '새 업무 요청' if not item['round'] else f"피드백 {item['round']}회 · 수정 요청")
+        label(head,'YU Work     '+heading,'#153974',10,True).pack(side='left')
         tk.Button(head,text='×',command=self.dismiss,width=2,font=('Arial',15),fg='#64768e',bg='white',relief='flat',bd=0).pack(side='right')
         label(panel,item['title'],'#172842',12,True).pack(fill='x',pady=(8,4))
         label(panel,item['sender']+'   ·   '+item['project'],'#485e78').pack(fill='x')
@@ -174,6 +179,56 @@ class Shell:
         top.geometry(f'{width}x{height}+{max(0,x-width-18)}+{max(0,y-height-18)}')
         top.after(18000,lambda: self.dismiss() if self.active==top else None)
 
+    def show_upgrade(self,session,info):
+        if session!=self.app.session or self.app.update_prompt!=info:
+            return
+        if self.upgrade:
+            self.upgrade.destroy()
+        box=self.upgrade=tk.Toplevel(self.root)
+        box.title('YU Work 업데이트')
+        box.configure(bg='white',padx=22,pady=18)
+        box.attributes('-topmost',True)
+        box.resizable(False,False)
+        tk.Label(box,text='새 버전이 준비되었습니다',fg='#153974',bg='white',
+                 font=('Malgun Gothic',13,'bold')).pack(anchor='w')
+        tk.Label(box,text=f"YU Work  {updates.VERSION}  →  {info['version']}",fg='#364761',bg='white',
+                 font=('Malgun Gothic',10)).pack(anchor='w',pady=(7,0))
+        status=tk.Label(box,bg='white',fg='#506681',justify='left',font=('Malgun Gothic',10))
+        status.pack(anchor='w',pady=(9,17))
+        buttons=tk.Frame(box,bg='white')
+        buttons.pack(fill='x')
+        def finish(now):
+            if not box.winfo_exists():
+                return
+            box.destroy()
+            self.upgrade=None
+            if session!=self.app.session or info!=self.app.update_prompt:
+                return
+            if now:
+                threading.Thread(target=self.app.install,args=(session,info),daemon=True).start()
+            else:
+                self.app.postpone()
+        self.button(buttons,'1시간 후',lambda:finish(False),True).pack(side='left')
+        install=self.button(buttons,'지금 업데이트',lambda:finish(True))
+        install.pack(side='right',padx=(14,0))
+        box.protocol('WM_DELETE_WINDOW',lambda:finish(False))
+        def tick(seconds):
+            if session!=self.app.session or info!=self.app.update_prompt:
+                finish(False)
+                return
+            if self.app.editing() or self.app.warning:
+                status.configure(text='입력 중이거나 연결이 불안정하여 기다립니다.')
+                install.configure(state='disabled')
+                seconds=31
+            elif seconds<=0:
+                finish(True)
+                return
+            else:
+                install.configure(state='normal')
+                status.configure(text=f'{seconds}초 후 자동으로 업데이트하고 다시 시작합니다.\n작성 중인 업무가 있으면 설치를 기다립니다.')
+            box.after(1000,lambda:tick(seconds-1))
+        tick(30)
+
     def pump(self):
         while not self.app.mail.empty():
             act,value=self.app.mail.get()
@@ -182,6 +237,10 @@ class Shell:
                 self.dismiss()
             elif act=='popup':
                 self.pending.append(value)
+            elif act=='upgrade':
+                self.show_upgrade(*value)
+            elif act=='restart':
+                self.root.after(2600,self.close)
             elif act=='launch':
                 self.launch()
             elif act=='menu':
@@ -208,7 +267,17 @@ def main():
     lock=(HOME/'lock').open('a+b')
     marker=HOME/'instance.json'
     try:
-        msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+        if '--after-update' in sys.argv:
+            for _ in range(120):
+                try:
+                    msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+                    break
+                except OSError:
+                    time.sleep(.2)
+            else:
+                raise OSError('update restart timeout')
+        else:
+            msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
     except OSError:
         for _ in range(16):
             try:
@@ -297,19 +366,32 @@ def self_test():
         actions[0].invoke()
         state=post('state')
         assert state['focus']==1 and state['data']['tasks'][0]['s']==0
+        sample=dict(version='9.0.0')
+        app.update_prompt=sample
+        shell.show_upgrade(app.session,sample)
+        shell.upgrade.withdraw()
+        shell.upgrade.update_idletasks()
+        choices=[child for f in shell.upgrade.winfo_children() for child in f.winfo_children()
+                 if isinstance(child,tk.Button)]
+        assert [b.cget('text') for b in choices]==['1시간 후','지금 업데이트']
+        choices[0].invoke()
+        assert app.update_prompt is None and app.next_update>time.monotonic()
         shell.close()
         srv.shutdown()
         srv.server_close()
 
 
 if __name__=='__main__':
-    if '--self-test' in sys.argv:
+    if '--self-test' in sys.argv or '--update-probe' in sys.argv:
         try:
+            if '--update-probe' in sys.argv:
+                if sys.argv[2:]!=[updates.VERSION,updates.team_id(load_config())]:
+                    sys.exit(3)
             self_test()
         except Exception:
             import traceback
             Path('self-test-failure.txt').write_text(traceback.format_exc(),encoding='utf-8')
             sys.exit(2)
-    else:
+    elif not (getattr(sys,'frozen',False) and updates.forward(HOME,load_config(),sys.argv[1:])):
         main()
 

@@ -198,7 +198,13 @@ class Firebase:
             try:
                 when=datetime.datetime.fromtimestamp(event['at']/1000,KST).isoformat(timespec='milliseconds')
                 obj=json.loads(event['payload'])
-                self.data,_=transition(self.data,event['actor'],event['op'],obj,when)
+                if event['op']=='new' and isinstance(obj,dict) and obj.get('selfAssigned') is True:
+                    check(obj.get('reviewer') is not None and obj['r']==obj['reviewer'])
+                    obj['r']=obj['a']
+                op=event['op']
+                if op=='change' and isinstance(obj,dict) and obj.get('kind')=='addChild' and 'parent' in obj and 'id' not in obj:
+                    op='newProject'
+                self.data,_=transition(self.data,event['actor'],op,obj,when,replay=True)
             except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
                 # Invalid submissions never change accepted tasks or authorizations.
                 self.data['rev']=n
@@ -240,7 +246,16 @@ class Firebase:
         self.sync()
         prospective,out=transition(self.data,self.account,op,args,now())
         access=prospective['members'][out['member']] if 'member' in out else None
-        key=self.publish(op,args,access)
+        packet=args
+        if op=='new' and prospective['tasks'][0].get('reviewer') is not None:
+            # Older clients route review using r. New clients restore the actual requester.
+            reviewer=prospective['tasks'][0]['reviewer']
+            packet=dict(args,r=reviewer,reviewer=reviewer,selfAssigned=True)
+        if op=='newProject' and 'parent' in args:
+            # Keep top-level project indexes stable in pre-1.1 readers.
+            op='change'
+            packet=dict(kind='addChild',parent=args['parent'],label=args['label'])
+        key=self.publish(op,dict(packet,_format=2),access)
         event=self.db('/events/'+key)
         check(self.apply_remote(event),'저장 시점에 업무 조건이 달라졌습니다. 날짜와 상태를 다시 확인하세요.')
         return out

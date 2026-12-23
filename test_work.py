@@ -289,6 +289,203 @@ class TestSignIn(unittest.TestCase):
 
 
 
+
+class TestReviewAndProjects(unittest.TestCase):
+    def setUp(self):
+        self.team=Team()
+        self.admin=self.team.client(OWNER)
+        self.admin.sync()
+        self.admin.update('member',dict(i=-1,email=PERSON,personName='Reviewer'))
+        self.admin.update('member',dict(i=-1,email='other@example.org',personName='Other'))
+        self.reviewer=self.team.client(PERSON)
+        self.other=self.team.client('other@example.org')
+        self.new=dict(p=0,r=0,a=0,title='Research',body='Test body',due=DATE)
+
+    def act(self,client,op,**args):
+        client.sync()
+        return client.update(op,dict(id=1,version=task(client.data,1)['version'],**args))
+
+    def test_required_reviewer(self):
+        for candidate in [None,'',0,-1,42,True]:
+            with self.assertRaises(Error):
+                self.admin.update('new',dict(self.new,reviewer=candidate))
+        self.admin.update('status',dict(i=1,version=1))
+        with self.assertRaises(Error): self.admin.update('new',dict(self.new,reviewer=1))
+        with self.assertRaises(Error): self.admin.update('new',dict(self.new,r=2,reviewer=2))
+        self.assertEqual(self.admin.data['tasks'],[])
+
+    def test_review_lifecycle_and_replay(self):
+        a,b=self.admin,self.reviewer
+        a.update('new',dict(self.new,reviewer='1'))
+        self.assertEqual(notifications(a.data,0),[])
+        t=task(a.data,1)
+        self.assertEqual((t['a'],t['r'],t['reviewer']),(0,0,1))
+        self.act(a,'ack')
+        self.act(a,'begin',due=DATE)
+        self.act(a,'submit',memo='Email')
+        b.sync()
+        self.assertEqual(notifications(b.data,1)[0]['kind'],'review')
+        for who in (a,self.other):
+            with self.assertRaises(Error): self.act(who,'finish')
+            with self.assertRaises(Error): self.act(who,'feedback',feedback='not a reviewer')
+        self.act(b,'feedback',feedback='Review',due=LATER)
+        a.sync()
+        note=notifications(a.data,0)[0]
+        self.assertEqual((note['kind'],note['sender'],note['round']),('feedback','Reviewer',1))
+        self.assertEqual(task(a.data,1)['events'][-1]['source'],'검토자')
+        self.act(a,'ack')
+        self.act(a,'begin',due=LATER)
+        self.act(a,'submit',memo='Final')
+        self.act(b,'finish')
+        self.assertEqual(task(b.data,1)['s'],4)
+        self.assertEqual(len(task(b.data,1)['outputs']),2)
+        replay=self.team.client(OWNER)
+        replay.sync()
+        self.assertEqual(b.data,replay.data)
+
+    def test_zero_reviewer_and_suspended_reviewer(self):
+        a,b=self.admin,self.reviewer
+        b.update('new',dict(self.new,r=1,a=1,reviewer='0'))
+        self.assertEqual(task(b.data,1)['reviewer'],0)
+        self.act(b,'ack')
+        self.act(b,'begin',due=DATE)
+        self.act(b,'submit',memo='Done')
+        self.act(a,'finish')
+        with self.assertRaises(Error): self.act(a,'change',reviewer=2)
+
+    def test_reassign_after_suspension(self):
+        a=self.admin
+        a.update('new',dict(self.new,reviewer=1))
+        with self.assertRaises(Error): self.act(a,'change',reviewer=2)
+        a.update('status',dict(i=1,version=1))
+        self.act(a,'ack')
+        self.act(a,'begin',due=DATE)
+        with self.assertRaises(Error): self.act(a,'submit',memo='Done')
+        with self.assertRaises(Error): self.act(self.other,'change',reviewer=2)
+        self.act(a,'change',reviewer='2')
+        self.act(a,'submit',memo='Done')
+        self.act(self.other,'finish')
+
+    def test_legacy_task_preserves_id(self):
+        a=self.admin
+        a.publish('new',self.new)
+        a.sync()
+        t=task(a.data,1)
+        self.assertIsNone(t['reviewer'])
+        self.act(a,'change',reviewer=1)
+        self.assertEqual(task(a.data,1)['reviewer'],1)
+
+    def test_project_limits_move_and_replay(self):
+        a=self.admin
+        a.update('newProject',dict(label='Main'))
+        a.update('newProject',dict(parent='1',label='Work A'))
+        with self.assertRaises(Error): a.update('newProject',dict(parent=1,label='work a'))
+        a.update('newProject',dict(parent=1,label='Work B'))
+        for parent in [1,5,-1,'1/0']:
+            with self.assertRaises(Error): a.update('newProject',dict(parent=parent,label='C'))
+        a.update('newProject',dict(parent=0,label='C'))
+        a.update('newProject',dict(label='Third'))
+        self.assertEqual(len(a.data['projects']),3)
+        for child in [2,-1,False]:
+            with self.assertRaises(Error): a.update('new',dict(self.new,p=1,child=child,reviewer=1))
+        a.update('new',dict(self.new,p=1,child='0',reviewer=1))
+        with self.assertRaises(Error): self.act(self.other,'change',child='1')
+        self.act(a,'change',child='1')
+        t=task(a.data,1)
+        self.assertEqual((t['child'],t['s'],t['due']),(1,0,DATE))
+        self.assertIn('Work B',t['events'][-1]['detail'])
+        self.act(a,'change',child='')
+        self.assertIsNone(task(a.data,1)['child'])
+        self.reviewer.sync()
+        self.assertEqual(a.data,self.reviewer.data)
+
+
+class TestUpdates(unittest.TestCase):
+    def setUp(self):
+        import updates
+        from zipfile import ZipFile
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home=Path(self.temp.name)
+        self.cfg={'databaseURL':'https://example.firebaseio.com','apiKey':'AIza'+'z'*35}
+        self.file=self.home/'demo.zip'
+        self.path=r'W:\Updates\YU_Work_Windows_9.0.0.zip'
+        self.binary=b'MZfake-not-executable'
+        with ZipFile(self.file,'w') as z:
+            z.writestr('YUWork.exe',self.binary)
+            z.writestr('release.json',dump(dict(team=updates.team_id(self.cfg),version='9.0.0',sha256=updates.digest(self.binary))))
+        self.info=updates.release_info(self.path,updates.digest(self.file.read_bytes()))
+
+    def test_pin_and_team(self):
+        import updates
+        self.assertEqual(updates.verified_binary(self.info,self.cfg,self.file),self.binary)
+        with self.assertRaises(updates.UpdateError):
+            updates.verified_binary(self.info,{'databaseURL':'https://other.firebaseio.com'},self.file)
+        self.file.write_bytes(b'changed')
+        with self.assertRaises(updates.UpdateError):
+            updates.verified_binary(self.info,self.cfg,self.file)
+        for path in [r'D:\Updates\YU_Work_Windows_9.0.0.zip',r'W:\..\YU_Work_Windows_9.0.0.zip',
+                     r'W:\NotAnUpdate.exe',r'\\host\share\YU_Work_Windows_9.0.0.zip']:
+            with self.assertRaises(updates.UpdateError):
+                updates.release_info(path,'a'*64)
+
+    def test_only_admin_can_pin_a_release(self):
+        import updates
+        team=Team()
+        a=team.client(OWNER)
+        a.sync()
+        a.update('member',dict(i=-1,email=PERSON,personName='Staff'))
+        b=team.client(PERSON)
+        args=dict(kind='desktopRelease',**self.info)
+        with self.assertRaises(Error): b.update('member',args)
+        a.update('member',args)
+        b.sync()
+        self.assertEqual(b.data['release'],self.info)
+        self.assertEqual(len(b.data['members']),2)
+        with self.assertRaises(Error): a.update('member',args)
+        desk=Desktop(self.home,self.cfg)
+        desk.start(b)
+        self.assertEqual(desk.mail.get(timeout=1)[0],'upgrade')
+        with self.assertRaises(Error):desk.dispatch('deploy',dict(session=desk.session,**self.info))
+        with self.assertRaises(Error):desk.dispatch('change',dict(op='member',session=desk.session,args=args))
+
+    def test_probe_failure_and_safe_restart(self):
+        import updates
+        with patch('updates.subprocess.run') as probe:
+            probe.return_value.returncode=1
+            with self.assertRaises(updates.UpdateError):
+                updates.stage(self.home,self.cfg,self.info,self.file)
+            self.assertFalse((self.home/'current.json').exists())
+            probe.return_value.returncode=0
+            staged=updates.stage(self.home,self.cfg,self.info,self.file)
+        with patch('updates.subprocess.Popen',side_effect=OSError):
+            with self.assertRaises(OSError):updates.activate(self.home,self.cfg,staged)
+        self.assertFalse((self.home/'current.json').exists())
+        with patch('updates.subprocess.Popen') as launch:
+            updates.activate(self.home,self.cfg,staged)
+            self.assertTrue(updates.forward(self.home,self.cfg,[]))
+            self.assertEqual(launch.call_count,2)
+            updates.retained(self.home,self.cfg,staged).write_bytes(b'bad')
+            self.assertFalse(updates.forward(self.home,self.cfg,[]))
+
+    def test_busy_or_offline_does_not_exit(self):
+        team=Team()
+        a=team.client(OWNER)
+        a.sync()
+        a.update('member',dict(kind='desktopRelease',**self.info))
+        desk=Desktop(self.home,self.cfg)
+        desk.start(a)
+        with patch('updates.stage',side_effect=OSError) as stage:
+            desk.dispatch('state',dict(session=desk.session,view='A',editing=True))
+            desk.install(desk.session,self.info)
+            stage.assert_not_called()
+            desk.dispatch('state',dict(session=desk.session,view='A',editing=False))
+            desk.install(desk.session,self.info)
+            self.assertEqual(stage.call_count,1)
+            self.assertFalse(desk.restarting)
+            self.assertIn('기존 버전',desk.update_notice)
+
+
 if __name__=='__main__':
     unittest.main()
 

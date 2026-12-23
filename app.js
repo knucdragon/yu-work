@@ -33,7 +33,7 @@ const incomingEl=$('#incoming');
 function hideIncoming(){clearTimeout(incomingTimer);incomingEl.hidden=true;incomingEl.innerHTML=''}
 function goIncoming(id){
  if(!allowed(me()))return;
- const t=task(id);hideIncoming();if(!t||t.a!==me())return toast('담당 직원의 화면에서 확인해 주세요.');
+ const t=task(id);hideIncoming();if(!t||![t.a,t.r,reviewer(t)].includes(me()))return toast('업무를 확인할 수 없습니다.');
  if(dlg.open&&dlg.querySelector('form')){openAfterClose=id;return toast('현재 입력을 마치면 도착한 업무가 열립니다.')}
  menu='';pop();detail(t.id)
 }
@@ -53,11 +53,63 @@ const options=(ar,sel)=>ar.map((x,i)=>opt(i,x,sel)).join('');
 const select=(field,label,choices,sel,all=false)=>`<div class="select"><select name="${field}" aria-label="${label}">${all?opt('',label,sel):''}${options(choices,sel)}</select>${icon('ChevronDown',15)}</div>`;
 const button=(act,label,ic='',cls='',value='')=>`<button type="button" class="${cls}" data-act="${act}" data-v="${h(value)}" title="${h(label)}" aria-label="${h(label)}">${ic?icon(ic,cls.includes('big')?21:18):''}${cls.includes('icononly')?'':`<span>${h(label)}</span>`}</button>`;
 const nav=(id,ic,count)=>`<button class="nav ${page===id?'current':''}" data-act="nav" data-v="${id}">${icon(ic,20)}${pages[id]}${count?`<em>${count}</em>`:''}</button>`;
+const personal=t=>t.r===t.a;
+const reviewer=t=>personal(t)?t.reviewer:t.r;
+const needsReviewer=t=>personal(t)&&t.s!==4&&!allowed(reviewer(t));
+const forReview=t=>t.s===3&&reviewer(t)===me()&&t.a!==me();
+const selfTag=t=>personal(t)?'<span class="selfTag">본인 업무</span>':'';
 function alerts(){
- return data.tasks.filter(t=>t.r===me()||t.a===me()).flatMap(t=>t.events.filter(e=>e.who!==me()||(t.a===me()&&e.what==="업무 요청"&&t.r!==me())).map(e=>({...e,id:t.id,title:t.title}))).sort((a,b)=>b.at.localeCompare(a.at)).slice(0,24)
+ return data.tasks.filter(t=>t.r===me()||t.a===me()||reviewer(t)===me()).flatMap(t=>t.events.filter(e=>e.who!==me()||(t.a===me()&&e.what==="업무 요청"&&t.r!==me())).map(e=>({...e,id:t.id,title:t.title}))).sort((a,b)=>b.at.localeCompare(a.at)).slice(0,24)
+}
+let childFilter='all';
+const expanded=new Set();
+const childrenAt=id=>data.subprojects?.[String(id)]||[];
+const projectPath=t=>proj(t.p)+(t.child==null?'':` <span class="branchPath">› ${h(childrenAt(t.p)[t.child])}</span>`);
+const belongs=(t,filter)=>filter==='all'||(filter==='none'?t.child==null:t.child===+filter);
+const openCount=(id,filter)=>data.tasks.filter(t=>t.s!==4&&t.p===id&&belongs(t,filter)).length;
+function projectNav(i){
+ const labels=childrenAt(i),open=expanded.has(i),title=proj(i);
+ const row=(f,n)=>`<button class="subNav ${page==='project'&&project===i&&childFilter===f?'chosen':''}" data-act="child" data-v="${i}/${f}" title="${h(n)}"><span>${h(n)}</span><small>${openCount(i,f)}</small></button>`;
+ return `<div class="treeNode"><div class="treeLine ${page==='project'&&project===i?'chosen':''}">
+ <button class="treeToggle" type="button" data-act="expand" data-v="${i}" aria-label="${title} 하위 메뉴 ${open?'접기':'펼치기'}" aria-expanded="${open}">${icon(open?'ChevronDown':'ChevronRight',15)}</button>
+ <button class="treeName" data-act="project" data-v="${i}" title="${title}">${dot(i)}<span>${title}</span><small>${openCount(i,'all')}</small></button></div>
+ ${open?`<div class="treeChildren">${labels.map((n,j)=>row(String(j),n)).join('')}${labels.length&&openCount(i,'none')?row('none','미분류'):''}
+ ${labels.length<2?button('addChild','하위 메뉴 추가','Plus','addBranch',i):''}</div>`:''}</div>`
+}
+function projectTabs(id,overview=false){
+ const labels=childrenAt(id);
+ const tab=(v,n)=>`<button class="branchTab" data-act="child" data-v="${id}/${v}" aria-pressed="${!overview&&childFilter===v}"><span>${h(n)}</span><b>${openCount(id,v)}</b></button>`;
+ return `<div class="branches" aria-label="하위 메뉴">
+ ${overview?'':tab('all','전체')}${labels.map((n,i)=>tab(String(i),n)).join('')}
+ ${labels.length&&data.tasks.some(t=>t.p===id&&t.child==null)?tab('none','미분류'):''}
+ ${labels.length<2?button('addChild','하위 메뉴 추가','Plus','addBranch',id):''}
+ ${overview?'':`<small>하위 메뉴 ${labels.length}/2 · 미마감 건수</small>`}</div>`
+}
+function childDialog(i){
+ if(childrenAt(i).length>=2)return toast('프로젝트마다 하위 메뉴는 최대 2개까지 만들 수 있습니다.');
+ show('하위 메뉴 추가',`<form data-form="newProject"><div class="formbody">
+ <input type="hidden" name="parent" value="${i}"><div class="context">${proj(i)}</div>
+ ${label('하위 메뉴명',input('label','예) 외부용역 프로그램','',30))}
+ <p class="hint">한 프로젝트에 2개까지 만들 수 있습니다. 현재 ${childrenAt(i).length}개를 사용 중입니다. 기존 업무는 미분류로 유지됩니다.</p></div>${bar('추가')}</form>`);
+ dlg.querySelector('[name=label]').focus()
+}
+function childInput(id,selected=''){
+ const choices=childrenAt(id);
+ return !choices.length?'':label('하위 메뉴',`<div class="select"><select name="child" aria-label="하위 메뉴">${opt('','미분류',selected)}${options(choices,selected)}</select>${icon('ChevronDown',15)}</div>`)
+}
+function updateChild(f){
+ const id=+f.elements.p.value;
+ const el=f.querySelector('.childSlot');
+ el.innerHTML=childInput(id,page==='project'&&project===id&&['0','1'].includes(childFilter)?childFilter:'');
+ el.hidden=!el.innerHTML
+}
+function moveChild(){
+ const t=task(opened);
+ if(!t||!childrenAt(t.p).length)return;
+ show('하위 메뉴 변경',`<form data-form="classify"><div class="formbody"><div class="context">${proj(t.p)} · ${h(t.title)}</div>${childInput(t.p,t.child??'')}<p class="hint">업무 상태와 제출 이력은 유지됩니다.</p></div>${bar('분류 저장','back')}</form>`)
 }
 function shell(){
- const queue=data.tasks.filter(t=>t.r===me()&&t.s===3).length;
+ const queue=data.tasks.filter(forReview).length;
  const count=data.tasks.filter(t=>t.a===me()&&t.s===0).length;
  return `<div class="layout ${mobile?'overlay':''}">
  <div class="back" data-act="side"></div><aside><button class="brand" data-act="nav" data-v="all">
@@ -66,30 +118,34 @@ function shell(){
  <div class="side-scroll"><div class="navset">${nav('all','LayoutDashboard') }${nav('today','SunMedium') }${nav('mine','UserRound',count)}${nav('sent','Send') }${nav('review','Inbox',queue)}</div>
  <div class="navset"><h4>업무 모아보기</h4>${nav('projects','Folders') }${nav('staff','UsersRound') }</div>
  <div class="navset projects"><h4>프로젝트 ${button('newProject','프로젝트 추가','Plus','icononly')}</h4>
- ${data.projects.map((x,i)=>`<button data-act="project" data-v="${i}" class="nav ${page==='project'&&i===project?'current':''}">${dot(i)}<span>${h(x)}</span><small>${data.tasks.filter(t=>t.p===i&&t.s!==4).length}</small></button>`).join('')}</div></div>
+ ${data.projects.map((_,i)=>projectNav(i)).join('')}</div></div>
  <div class="sideFoot">${accessMenu()}${button('help','사용 안내','CircleHelp','help')}<div class="demo"><i></i>${client.mode==='team'?'팀 동기화 · Firebase':'연습용 · 이 PC에만 저장'}</div></div></aside>
  <div class="body"><header>${button('side','메뉴','Menu','icononly hamburger')}<label class="search">${icon('Search',20)}<input id="search" type="search" placeholder="${page==='access'?'이름 또는 이메일 검색':'업무명, 프로젝트, 직원 검색'}" aria-label="${page==='access'?'직원 검색':'업무 검색'}" value="${h(q)}"><kbd>/</kbd></label>
- <div class="tools">${alertSettingsBtn()}<button class="bell" data-act="alerts" aria-label="알림">${icon('Bell',21)}${alerts().some(e=>e.at>(data.seen[me()]||''))?'<i></i>':''}</button><span class="divider"></span>
- <button class="account" data-act="account" aria-label="내 계정">${av(me())}<strong>${name(me())}</strong>${isAdmin()?adminPill():''}${icon('ChevronDown',16)}</button></div><div id="popover"></div></header>
+ <div class="tools">${alertSettingsBtn()}<button class="bell" data-act="alerts" aria-expanded="false" aria-controls="popover" aria-label="알림">${icon('Bell',21)}${alerts().some(e=>e.at>(data.seen[me()]||''))?'<i></i>':''}</button><span class="divider"></span>
+ <button class="accountTrigger" data-act="account" aria-expanded="false" aria-controls="popover" aria-label="내 계정">${av(me())}<strong>${name(me())}</strong>${isAdmin()?adminPill():''}${icon('ChevronDown',16)}</button></div><div id="popover"></div></header>
  <main id="main"></main></div></div>`;
 }
 function reset(){pf=af=sf=q='';group='all';sort='default';menu='';mobile=false;}
-function go(to,v){reset();hideIncoming();page=to;if(to==='person')person=+v;if(to==='project')project=+v;render();window.scrollTo(0,0)}
+function go(to,v,filter='all'){reset();hideIncoming();page=to;if(to==='person')person=+v;if(to==='project'){project=+v;childFilter=filter;expanded.add(project)}render();window.scrollTo(0,0)}
 function render(){if(!allowed(me()))return;if(page==='access'&&!isAdmin())page='mine';root.innerHTML=shell();renderMain();pop()}
 function pop(){
- let el=$('#popover');if(!menu){el.innerHTML='';return}
- el.innerHTML=`<div class="pop ${menu}">${menu==='account'?`<h3>${name(me())} · ${isAdmin()?'관리자':'직원'}</h3><p>${h(data.members[me()].email)}</p>
- ${client.mode==='practice'?`<h3>연습용 계정 전환</h3>${data.people.map((v,i)=>!allowed(i)?'':`<button data-act="switch" data-v="${i}">${av(i)}${h(v)}${i===me()?icon('Check'):''}</button>`).join('')}`:''}
+ let el=$('#popover');if(!el)return;
+ for(const item of document.querySelectorAll('header [aria-controls="popover"]'))item.setAttribute('aria-expanded',String(item.dataset.act===menu));
+ if(!menu){el.innerHTML='';return}
+ el.innerHTML=`<div class="pop ${menu==='account'?'accountMenu':'alerts'}">${menu==='account'?`<div class="accountInfo"><h3>${name(me())} · ${isAdmin()?'관리자':'직원'}</h3><p>${h(data.members[me()].email)}</p></div>
+ ${client.mode==='practice'?`<h3>연습용 계정 전환</h3>${data.people.map((v,i)=>!allowed(i)?'':`<button data-act="switch" data-v="${i}">${av(i)}<span>${h(v)}</span>${i===me()?icon('Check'):''}</button>`).join('')}`:''}
  ${isAdmin()?button('nav','사용 권한 관리','UserRoundCog','linebtn','access'):''}
  ${client.mode==='team'?button('recovery','비밀번호 완전 초기화','RotateCcw','linebtn'):''}
+ ${client.mode==='team'?button('updates',client.newVersion?'새 버전 v'+client.newVersion+' 확인':'업데이트 확인','RefreshCcw','linebtn'):''}
+ ${client.mode==='team'&&isAdmin()?button('deploy','업데이트 배포','UploadCloud','linebtn'):''}
  ${button('logout',client.mode==='team'?'로그아웃':'연습 종료','UserRound','linebtn')}
  ${button('quit','프로그램 종료','X','linebtn')}`:`<h3>최근 알림</h3><button class="prefsLink" data-act="preferences">${icon("Monitor",17)}PC 알림 설정</button>${alerts().map(a=>`<button data-act="detail" data-v="${a.id}"><div><strong>${name(a.who)} · ${h(a.what)}</strong><p>${h(a.title)}</p><small>${short(a.at)} ${a.at.slice(11,16)}</small></div></button>`).join('')||'<p>새로운 알림이 없습니다.</p>'}`}</div>`
 }
 function base(){
- return data.tasks.filter(t=>page==='today'?active(t):page==='mine'?t.a===me():page==='sent'?t.r===me():page==='review'?t.r===me()&&t.s===3:page==='person'?t.a===person:page==='project'?t.p===project:true)
+ return data.tasks.filter(t=>page==='today'?active(t):page==='mine'?t.a===me():page==='sent'?t.r===me():page==='review'?forReview(t):page==='person'?t.a===person:page==='project'?t.p===project&&belongs(t,childFilter):true)
 }
 function matching(t){
- return (pf===''||+pf===t.p)&&(af===''||+af===t.a)&&(sf===''||+sf===t.s)&&(!q||[t.title,t.body,data.projects[t.p],data.people[t.r],data.people[t.a],t.feedback,'YU-'+t.id].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
+ return (pf===''||+pf===t.p)&&(af===''||+af===t.a)&&(sf===''||+sf===t.s)&&(!q||[t.title,t.body,data.projects[t.p],childrenAt(t.p)[t.child],data.people[t.r],data.people[t.a],data.people[reviewer(t)],t.feedback,'YU-'+t.id].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
 }
 function list(){
  const out=base().filter(t=>applies(t,group)&&matching(t));
@@ -100,7 +156,7 @@ function list(){
 }
 function metrics(ts){
  const arr=[['today','오늘 수행 중','☀️'],['pending','시작 전','📨'],['doing','진행 중','⏳'],['review','검토 대기','📋'],['late','기한 초과','⏰']];
- return `<div class="metrics">${arr.map(([id,title,ic],i)=>`<button data-act="metric" class="metric m${i} ${group===id?'selected':''}" data-v="${id}" aria-pressed="${group===id}" title="${i===1?'확인 대기 및 확인 완료':title}"><div><span>${title}</span><b>${ts.filter(t=>applies(t,id)).length}</b><small>건</small></div>${face(ic,'metricFace')}</button>`).join('')}</div>`;
+ return `<div class="metrics">${arr.map(([id,title,ic],i)=>`<button data-act="metric" class="metric m${i} ${ts.filter(t=>applies(t,id)).length>99?'crowded':''} ${group===id?'selected':''}" data-v="${id}" aria-pressed="${group===id}" title="${i===1?'확인 대기 및 확인 완료':title}"><div><span>${title}</span><b>${ts.filter(t=>applies(t,id)).length}</b><small>건</small></div>${face(ic,'metricFace')}</button>`).join('')}</div>`;
 }
 
 function dateCell(t){
@@ -111,10 +167,10 @@ function sun(t){
  return `<button type="button" data-act="today" data-v="${t.id}" class="sun ${active(t)?'on':''}" title="${active(t)?'오늘 수행 중':'오늘 업무로 표시'}" aria-label="${active(t)?'오늘 업무에서 제외':'오늘 업무로 지정'}" aria-pressed="${active(t)}">${icon('SunMedium',22)}</button>`
 }
 function row(t){
- return `<tr tabindex="0" data-act="detail" data-v="${t.id}"><td class="subject"><div class="titlecell"><b>${h(t.title)}</b>${tag(t)}</div><div class="sub">${dot(t.p)}${proj(t.p)}</div></td><td class="who"><button data-act="person" data-v="${t.a}">${av(t.a)}${name(t.a)}</button></td><td class="requester">${name(t.r)}</td><td>${badge(t)}</td><td class="due">${dateCell(t)}</td><td class="suncol">${t.s===2?sun(t):'<span class="muted">–</span>'}</td><td class="chev">${icon('ChevronRight',17)}</td></tr>`
+ return `<tr tabindex="0" data-act="detail" data-v="${t.id}"><td class="subject"><div class="titlecell"><b>${h(t.title)}</b>${selfTag(t)}${tag(t)}</div><div class="sub">${dot(t.p)}<span>${projectPath(t)}</span></div></td><td class="who"><button data-act="person" data-v="${t.a}">${av(t.a)}<span>${name(t.a)}</span></button></td><td class="requester">${name(t.r)}${personal(t)?`<small>검토 · ${allowed(reviewer(t))?name(reviewer(t)):t.s===4?'기존 업무':'지정 필요'}</small>`:''}</td><td>${badge(t)}</td><td class="due">${dateCell(t)}</td><td class="suncol">${t.s===2?sun(t):'<span class="muted">–</span>'}</td><td class="chev">${icon('ChevronRight',17)}</td></tr>`
 }
 function board(ts){
- return `<div class="board">${states.map((st,s)=>`<section>${badge({s})} <b>${ts.filter(t=>t.s===s).length}</b>${ts.filter(t=>t.s===s).map(t=>`<button class="card" data-act="detail" data-v="${t.id}"><span class="sub">${dot(t.p)}${proj(t.p)}</span><b>${h(t.title)}</b>${tag(t)}<div>${av(t.a)}${name(t.a)}${active(t)?icon('SunMedium',16):''}${dateCell(t)}</div></button>`).join('')}</section>`).join('')}</div>`
+ return `<div class="board">${states.map((st,s)=>`<section>${badge({s})} <b>${ts.filter(t=>t.s===s).length}</b>${ts.filter(t=>t.s===s).map(t=>`<button class="card" data-act="detail" data-v="${t.id}"><span class="sub">${dot(t.p)}<span>${projectPath(t)}</span></span><b>${h(t.title)}</b>${selfTag(t)}${tag(t)}<div>${av(t.a)}${name(t.a)}${active(t)?icon('SunMedium',16):''}${dateCell(t)}</div></button>`).join('')}</section>`).join('')}</div>`
 }
 function taskArea(ts){
  if(!ts.length)return `<div class="empty">${face("📁")}<b>${q||sf||pf||af||group!=='all'?'조건에 맞는 업무가 없습니다.':page==='review'?'검토할 결과물이 없습니다.':page==='today'?'오늘로 표시한 진행 업무가 없습니다.':'등록된 업무가 없습니다.'}</b>${q||sf||pf||af||group!=='all'?button('clear','필터 초기화','RotateCcw','btn'):button('nav','업무 현황 보기','','btn','all')}</div>`;
@@ -125,17 +181,17 @@ function grouped(ts,staff){
  const all=ts.filter(t=>staff?t.a===i:t.p===i),tasks=all.filter(t=>t.s!==4).sort((a,b)=>Number(active(b))-Number(active(a))||Number(b.s===2)-Number(a.s===2)||delta(a.due)-delta(b.due));
  if(!all.length&&q)return '';
  return `<article><button class="gtitle" data-act="${staff?'person':'project'}" data-v="${i}">${staff?av(i):dot(i)}<strong>${h(label)}</strong>${staff&&!allowed(i)?'<small>사용 중지</small>':staff&&i===me()?'<small>나</small>':''}${icon('ChevronRight')}</button>
- <div class="totals">오늘 <b>${tasks.filter(active).length}</b>진행 중 <b>${tasks.filter(t=>t.s===2).length}</b>검토 대기 <b>${tasks.filter(t=>t.s===3).length}</b>마감 <b>${all.length-tasks.length}</b></div>
- ${tasks.map(t=>`<button class="gitem" data-act="detail" data-v="${t.id}"><div><b>${active(t)?icon('SunMedium',16):''}${h(t.title)}</b><small>${staff?proj(t.p):name(t.a)} · ${short(t.due)}${t.round?' · 피드백 '+t.round+'회':''}</small></div>${badge(t)}</button>`).join('')||'<div class="blank">미완료 업무가 없습니다.</div>'}</article>`}).join('')||'<div class="empty">검색 결과가 없습니다.</div>'}</div>`
+ ${staff?'':projectTabs(i,true)}<div class="totals">오늘 <b>${tasks.filter(active).length}</b>진행 중 <b>${tasks.filter(t=>t.s===2).length}</b>검토 대기 <b>${tasks.filter(t=>t.s===3).length}</b>마감 <b>${all.length-tasks.length}</b></div>
+ ${tasks.map(t=>`<button class="gitem" data-act="detail" data-v="${t.id}"><div><b>${active(t)?icon('SunMedium',16):''}${h(t.title)}</b><small>${staff?projectPath(t):name(t.a)} · ${short(t.due)}${t.round?' · 피드백 '+t.round+'회':''}</small></div>${badge(t)}</button>`).join('')||'<div class="blank">미완료 업무가 없습니다.</div>'}</article>`}).join('')||'<div class="empty">검색 결과가 없습니다.</div>'}</div>`
 }
 function renderMain(){
  if(!allowed(me()))return;if(page==='access')return renderAccess();
  const ts=list(),isGroup=['staff','projects'].includes(page), heading=page==='person'?name(person)+'의 업무':page==='project'?proj(project):pages[page];
  document.title=heading.replace(/&amp;/g,'&')+' · YU Work';
  const metric=!isGroup&&!['today','review'].includes(page);
- const sub={today:'담당자가 오늘 수행한다고 표시한 진행 업무입니다.',mine:'내가 담당하는 업무입니다. 직원별 업무에서 동료도 같은 목록을 볼 수 있습니다.',sent:'내가 요청한 업무의 진행 상황과 결과물을 확인하세요.',review:'내가 검토할 결과물입니다. 확인 후 마감하거나 피드백을 보낼 수 있습니다.',person:'직원별 공유 화면입니다. 업무 처리는 해당 담당자와 요청자만 할 수 있습니다.',staff:'직원 이름을 누르면 해당 직원의 전체 업무와 마감 내역을 볼 수 있습니다.',projects:'프로젝트를 선택하면 전체 업무와 마감 내역을 볼 수 있습니다.'}[page];
- $('#main').innerHTML=`<div class="head"><div><div class="heading">${page==='person'?av(person):page==='project'?dot(project):''}<h1>${heading}</h1>${['all','today','mine'].includes(page)?`<span class="date">${icon('CalendarDays',16)}${dateName()}</span>`:''}</div>${sub?`<p>${sub}</p>`:''}</div><div class="actions">${page==="all"?button("preview","알림 미리보기","BellRing","btn demoTrigger"):""}${isGroup&&(page!=='staff'||isAdmin())?button(page==='staff'?'newStaff':'newProject',page==='staff'?'사용 권한 추가':'프로젝트 추가','Plus','btn minor'):''}${button('new','업무 요청','Plus','btn primary big')}</div></div>
- ${metric?metrics(base()):''}
+ const sub={today:'담당자가 오늘 수행한다고 표시한 진행 업무입니다.',mine:'내가 담당하는 업무입니다. 직원별 업무에서 동료도 같은 목록을 볼 수 있습니다.',sent:'내가 요청한 업무의 진행 상황과 결과물을 확인하세요.',review:'내가 검토할 결과물입니다. 확인 후 마감하거나 피드백을 보낼 수 있습니다.',person:'직원별 공유 화면입니다. 역할에 따라 담당자, 요청자, 검토자가 업무를 처리할 수 있습니다.',staff:'직원 이름을 누르면 해당 직원의 전체 업무와 마감 내역을 볼 수 있습니다.',projects:'프로젝트를 선택하면 전체 업무와 마감 내역을 볼 수 있습니다.'}[page];
+ $('#main').innerHTML=`<div class="head"><div><div class="heading">${page==='person'?av(person):page==='project'?dot(project):''}<h1>${heading}</h1>${['all','today','mine'].includes(page)?`<span class="date">${icon('CalendarDays',16)}${dateName()}</span>`:''}</div>${sub?`<p>${sub}</p>`:''}</div><div class="actions">${page==="all"?button("preview","알림 미리보기","BellRing","btn demoTrigger"):""}${['all','mine','project'].includes(page)?button('selfTask','내 업무 등록','SquarePen','btn selfTask'):''}${isGroup&&(page!=='staff'||isAdmin())?button(page==='staff'?'newStaff':'newProject',page==='staff'?'사용 권한 추가':'프로젝트 추가','Plus','btn minor'):''}${button('new','업무 요청','Plus','btn primary big')}</div></div>
+ ${page==='project'?projectTabs(project):''}${metric?metrics(base()):''}
  ${isGroup?grouped(ts,page==='staff'):`<section class="panel"><div class="toolbar">
  <div class="paneltitle"><h2>${({today:'오늘 수행 중',pending:'시작 전',doing:'진행 중',review:'검토 대기',late:'기한 초과'})[group]||'업무 목록'}</h2><b>${ts.length}</b>${group!=='all'||pf||af||sf||q?button('clear','필터 초기화','RotateCcw','icononly reset'):''}</div>
  <div class="filters">${page!=='project'?select('pf','전체 프로젝트',data.projects,pf,true):''}${!['mine','person'].includes(page)?select('af','전체 담당자',data.people,af,true):''}${!['review','today'].includes(page)?select('sf','전체 상태',states,sf,true):''}
@@ -149,7 +205,7 @@ const area=(n,ph,req=true)=>`<textarea name="${n}" rows="4" maxlength="2500" pla
 const bar=(txt,back='close')=>`<footer>${button(back,'취소','','btn')}<button class="btn primary" type="submit">${txt}</button></footer>`;
 function show(title,body,cls='form',extra=''){
  dlg.className=cls;dlg.innerHTML=`<div class="dhead"><h2 id="dialogTitle">${title}</h2>${extra}${button('close','닫기','X','icononly big')}</div>${body}`;
- if(!dlg.open)dlg.showModal();dlg.scrollTop=0;
+ if(!dlg.open)dlg.showModal();dlg.scrollTop=0;signalEditing();
  const f=dlg.querySelector('form');
  if(f){const item=task(opened);if(item)f.dataset.version=item.version;
  if(f.dataset.i!==undefined&&+f.dataset.i>=0)f.dataset.version=data.members[+f.dataset.i].version;}
@@ -230,24 +286,52 @@ function memberDialog(i=-1){
 }
 function statusDialog(i){
  if(!isAdmin()||i===ownerIndex||!data.members[i])return;
- const on=allowed(i),title=on?'사용 중지':'사용 재개',jobs=data.tasks.filter(t=>t.s<4&&(t.a===i||t.r===i)).length;
+ const on=allowed(i),title=on?'사용 중지':'사용 재개',jobs=data.tasks.filter(t=>t.s<4&&(t.a===i||t.r===i||reviewer(t)===i)).length;
  show(title,`<form data-form="status" data-i="${i}" data-on="${on}"><div class="formbody"><div class="prefHero">${av(i)}<div><strong>${name(i)}</strong><small>${h(data.members[i].email)||'직원'}</small></div></div>
  <p>${on?'사용을 중지하면 이 직원은 새 업무를 받거나 처리할 수 없습니다. 기존 업무와 이력은 그대로 유지됩니다.':'사용을 재개하면 이 직원의 기존 업무와 새 업무 요청 기능이 다시 활성화됩니다.'}</p>
- ${jobs&&on?`<p class="info">${icon('CircleAlert')}현재 이 직원이 요청하거나 담당한 미마감 업무가 ${jobs}건 있습니다. 처리할 업무가 남아 있다면 중지 전에 확인하세요.</p>`:''}
+ ${jobs&&on?`<p class="info">${icon('CircleAlert')}현재 이 직원이 요청·담당·검토하는 미마감 업무가 ${jobs}건 있습니다. 처리할 업무가 남아 있다면 중지 전에 확인하세요.</p>`:''}
  </div>${bar(title+' 확인')}</form>`)
 }
-function request(){
- if(page==='person'&&!allowed(person))return toast('사용이 중지된 직원에게는 업무를 요청할 수 없습니다.');
+function reviewerInput(id){
+ const eligible=data.people.map((n,i)=>allowed(i)&&i!==id?opt(i,n,''):'').join('');
+ const prompt=eligible?'검토자를 선택하세요':'선택 가능한 직원이 없습니다';
+ return label('검토자 <span class="reqMark">(필수)</span>',`<div class="select"><select name="reviewer" aria-label="검토자" required><option value="" selected disabled>${prompt}</option>${eligible}</select>${icon('ChevronDown',15)}</div>`)
+  +`<p class="reviewerHint">${eligible?'선택한 직원에게 결과물을 제출합니다. 해당 직원만 피드백과 최종 마감을 처리할 수 있습니다.':isAdmin()?'사용 권한 관리에서 다른 직원을 추가하거나 사용을 재개해 주세요.':'관리자에게 다른 직원의 사용 권한 등록을 요청하세요.'}</p>`
+}
+function updateReviewer(f){
+ const assigned=+f.elements.a.value, self=assigned===+f.elements.r.value;
+ const slot=f.querySelector('.reviewSlot');
+ slot.innerHTML=self?reviewerInput(assigned):'';
+ slot.hidden=!self;
+ const submit=f.querySelector('[type=submit]');
+ submit.textContent=self?'업무 등록':'요청 등록';
+ submit.disabled=self&&!data.people.some((_,i)=>i!==assigned&&allowed(i))
+}
+dlg.addEventListener('change',e=>{
+ const f=e.target.form;
+ if(f?.dataset.form==='new'&&e.target.name==='p')updateChild(f);
+ if(f?.dataset.form==='new'&&['a','r'].includes(e.target.name))updateReviewer(f)
+});
+function request(own=false){
+ if(!own&&page==='person'&&!allowed(person))return toast('사용이 중지된 직원에게는 업무를 요청할 수 없습니다.');
  const next=data.people.map((_,i)=>(me()+i+1)%data.people.length).find(allowed);
  const assignee=page==='person'?person:page==='mine'?me():next;
- show('업무 요청',`<form data-form="new"><div class="formbody">
- ${label('프로젝트',select('p','프로젝트',data.projects,page==='project'?project:pf||0))}
- ${label('업무명',input('title','요청할 업무를 입력하세요','',90))}
- <div class="pair">${label('요청자',personSelector('r','요청자',me()))}${label('담당자',personSelector('a','담당자',assignee))}</div>
+ const people=own?`<input type="hidden" name="r" value="${me()}"><input type="hidden" name="a" value="${me()}"><div class="selfPerson">${av(me())}<div><small>요청자 · 담당자</small><strong>${name(me())}</strong></div></div>`:
+  `<div class="pair">${label('요청자',personSelector('r','요청자',me()))}${label('담당자',personSelector('a','담당자',assignee))}</div>`;
+ show(own?'내 업무 등록':'업무 요청',`<form data-form="new"><div class="formbody">
+ ${label('프로젝트',select('p','프로젝트',data.projects,page==='project'?project:pf||0))}<div class="childSlot" hidden></div>
+ ${label('업무명',input('title','업무명을 입력하세요','',90))}
+ ${people}<div class="reviewSlot" hidden></div>
  ${optionalDeadline()}
- ${label('요청 내용',area('body','필요한 결과물과 확인해야 할 사항을 적어 주세요.'))}
- <p class="info">${icon('Info',17)}대리 등록 시 요청자와 실제 등록자가 모두 이력에 남습니다.</p></div>${bar('요청 등록')}</form>`);
- dlg.querySelector('[name=title]').focus()
+ ${label(own?'업무 내용':'요청 내용',area('body','필요한 결과물과 확인해야 할 사항을 적어 주세요.'))}
+ ${own?'':`<p class="info">${icon('Info',17)}대리 등록 시 실제 등록자도 기록됩니다. 요청자와 담당자가 다르면 요청자가 검토합니다.</p>`}</div>${bar('요청 등록')}</form>`);
+ updateChild(dlg.querySelector('form'));updateReviewer(dlg.querySelector('form'));dlg.querySelector('[name=title]').focus()
+}
+function replaceReviewer(){
+ const t=task(opened);
+ if(!t||!needsReviewer(t)||!(t.a===me()||isAdmin()))return;
+ show('검토자 지정',`<form data-form="assign"><div class="formbody"><div class="context">${h(t.title)}</div><div class="reviewSlot">${reviewerInput(t.a)}</div></div>${bar('검토자 지정','back')}</form>`);
+ if(!data.people.some((_,i)=>i!==t.a&&allowed(i)))dlg.querySelector('[type=submit]').disabled=true
 }
 function addItem(staff){
  if(staff)return memberDialog();
@@ -310,13 +394,15 @@ dlg.addEventListener('input',e=>{
 
 function actions(t){
  if(t.s===4)return `<div class="done">${icon('CheckCheck')}검토가 끝난 업무입니다.</div>`;
- if(t.s===3&&t.r===me())return button('feedback','피드백 보내기','MessageSquareText','btn')+button('finish','최종 마감','Check','btn primary');
+ if(needsReviewer(t)&&(t.a===me()||isAdmin()))return button('replaceReviewer','검토자 지정','UserRoundCheck','btn primary');
+ if(forReview(t))return button('feedback','피드백 보내기','MessageSquareText','btn')+button('finish','최종 마감','Check','btn primary');
  if(t.a===me()){
  if(t.s===0)return button('ack','내용 확인 완료','Check','btn primary');
  if(t.s===1)return button('begin','업무 시작','CirclePlay','btn primary');
  if(t.s===2)return button('toggle',active(t)?'오늘 업무에서 제외':'오늘 업무로 지정','SunMedium','btn')+button('submit','결과물 제출','Send','btn primary');
  }
- const who=t.s===3?t.r:t.a;
+ if(needsReviewer(t))return '<span class="hint">검토자 지정이 필요합니다.</span>';
+ const who=t.s===3?reviewer(t):t.a;
  if(!allowed(who))return `<span class="hint">${name(who)} 님의 사용 권한이 중지된 상태입니다.</span>`;
  return `<span class="hint">${name(who)} 님의 ${['내용 확인','업무 시작','결과물 제출','검토'][t.s]} 단계입니다.</span>`
 }
@@ -325,13 +411,14 @@ function detail(id=opened){
  const events=t.events.slice().reverse();
  const count=events.filter(e=>e.what==='예상 마감일 변경').length;
  show(`업무 상세 <small>YU-${t.id}</small>`,`<div class="scroll">
- <div class="labels">${badge(t)}${tag(t)}${active(t)?`<span class="todayTag">${icon('SunMedium',16)}오늘 수행 중</span>`:''}</div>
+ <div class="labels">${badge(t)}${selfTag(t)}${tag(t)}${active(t)?`<span class="todayTag">${icon('SunMedium',16)}오늘 수행 중</span>`:''}</div>
  <h2 class="tasktitle">${h(t.title)}</h2>
  <div class="steps">${['업무 요청','내용 확인','진행 중','검토 대기','최종 마감'].map((x,i)=>`<div class="${t.s>=i?'passed':''} ${t.s===i?'atstep':''}"><span>${t.s>=i?icon('Check',13):''}</span>${x}</div>`).join('')}</div>
  <div class="requested"><h3>요청 내용</h3><p class="description">${h(t.body)}</p></div>
- <dl><dt>프로젝트</dt><dd>${dot(t.p)}${proj(t.p)}</dd><dt>요청자</dt><dd>${av(t.r)}${name(t.r)}</dd><dt>담당자</dt><dd>${av(t.a)}${name(t.a)}</dd>
+ <dl><dt>프로젝트</dt><dd>${dot(t.p)}<span>${projectPath(t)}</span>${childrenAt(t.p).length&&(me()===t.r||me()===t.a||isAdmin())?button('moveChild','하위 메뉴 변경','Pencil','edit'):''}</dd><dt>요청자</dt><dd>${av(t.r)}${name(t.r)}</dd><dt>담당자</dt><dd>${av(t.a)}${name(t.a)}</dd>
+ <dt>검토자</dt><dd>${reviewer(t)!=null?`${av(reviewer(t))}<span>${name(reviewer(t))}${!allowed(reviewer(t))?' · 사용 중지':''}</span>`:t.s===4?'기존 마감 업무':'지정 필요'}</dd>
  <dt>예상 마감일</dt><dd class="scheduleCell"><div><strong>${fmt(t.due)}</strong>${canSchedule(t)?button('change',t.due?'수정':'지정','Pencil','edit'):''}${count?button('history','변경 '+count+'회','History','edit'):''}</div><small>${t.due?scheduleSource(t):'요청자 또는 담당자가 지정할 수 있습니다.'}</small></dd>
- ${t.s===4?`<dt>최종 마감일</dt><dd>${stamp(events[0].at)}</dd>`:''}</dl>
+ ${t.s===4?`<dt>최종 마감일</dt><dd>${stamp((events.find(e=>e.what==='최종 마감')||events[0]).at)}</dd>`:''}</dl>
  ${t.round?`<div class="feedback"><strong>${icon('MessageSquareText',17)}최근 피드백 · ${t.round}회</strong><p>${h(t.feedback)}</p></div>`:''}
 
  ${t.outputs.length?`<h3>제출한 결과물 <small>${t.outputs.length}건</small></h3>${t.outputs.slice().reverse().map(fileList).join('')}`:''}
@@ -349,8 +436,8 @@ function subform(kind){
   content=previous+label('예상 마감일',duePicker(t.due))+reason+(start?'<label class="check"><input type="checkbox" name="today" checked> 오늘 수행하는 업무로 표시</label>':'');
   ok=start?'진행 시작':t.due?'변경 저장':'마감일 저장';
  }else if(kind==='submit'){
-  title='결과물 제출';ok='검토 요청';
-  content=label('상세 내용 <span class="reqMark">(필수)</span>',area('memo','처리 결과를 적어 주세요.\n예) 계약서 검토 의견을 이메일로 보고했습니다.\n예) 사업비 변경 기안문을 작성해 결재를 요청했습니다.'))+
+  title='결과물 제출';ok='검토 요청';if(!allowed(reviewer(t)))return toast('검토자 정보를 확인하세요.');
+  content=`<p class="reviewTo">검토자 · ${name(reviewer(t))}</p>`+label('상세 내용 <span class="reqMark">(필수)</span>',area('memo','처리 결과를 적어 주세요.\n예) 계약서 검토 의견을 이메일로 보고했습니다.\n예) 사업비 변경 기안문을 작성해 결재를 요청했습니다.'))+
     label('결과물 폴더 주소 <span class="optMark">(선택)</span>',input('link','D:\\Team\\Project\\Result','',1600,false))+
     `<div id="folderHint" aria-live="polite"></div><p class="pathExplain">이메일 보고나 내부 기안은 상세 내용만 작성해도 됩니다. 공유할 폴더가 있으면 탐색기 경로나 공유 링크를 붙여 넣으세요.</p>`;
  }else if(kind==='feedback'){
@@ -372,15 +459,48 @@ function historyView(){
  show('예상 마감일 이력',`<div class="formbody"><div class="context">${h(t.title)}</div><div class="timeline">${ev.map(e=>`<div><strong>${h(e.what)}</strong><small>${scheduleWho(e)} · ${stamp(e.at)}</small><p>${e.what.includes('재요청')?'새 회차 시작':h(e.detail)}</p></div>`).join('')||'아직 지정한 마감일이 없습니다.'}</div></div><footer>${button('back','상세로 돌아가기','','btn')}</footer>`)
 }
 
+function deployForm(){
+ if(!isAdmin()||client.mode!=='team')return;
+ show('업데이트 배포',`<form data-form="publishRelease"><div class="formbody">
+ <div class="context">현재 v${h(client.appVersion)} · 마지막 배포 ${data.release?'v'+h(data.release.version):'없음'}</div>
+ <p class="hint">관리자만 쓸 수 있고 직원은 읽기만 가능한 W: 공유 폴더에 팀용 ZIP을 원본 이름으로 올려 주세요.</p>
+ ${label('공유 드라이브의 ZIP 경로',input('path','W:\\Updates\\YU_Work_Windows_1.1.1.zip','',700))}
+ ${label('배포본 SHA-256 검증값',input('sha256','배포 시 함께 받은 검증값 64자리','',64))}
+ <p class="hint">배포 안내에서 받은 검증값을 사용하세요. 파일만 바꾸면 새로 배포되지 않습니다. 배포 후에는 더 높은 버전으로만 갱신할 수 있습니다.</p>
+ <label class="check"><input type="checkbox" name="confirm" required>팀 전체에 새 버전 팝업과 자동 설치를 승인합니다.</label>
+ </div>${bar('검증 후 배포')}</form>`)
+}
+async function publishRelease(form,values){
+ if(busy||!isAdmin()||values.confirm!=='on')return;
+ const btn=form.querySelector('[type=submit]');
+ busy=true;versionNo++;btn.disabled=true;btn.textContent='팀 배포본 확인 중…';
+ try{
+  const packet=await remote('deploy',{path:values.path,sha256:values.sha256,confirmed:true});
+  display(packet,true);dlg.close();toast('v'+packet.result.released+' 배포를 등록했습니다.')
+ }catch(e){
+  let error=form.querySelector('.error');
+  if(!error){error=document.createElement('p');error.className='error';form.querySelector('.formbody').append(error)}
+  error.textContent=e.message;error.scrollIntoView({block:'nearest'})
+ }finally{busy=false;btn.disabled=false;btn.textContent='검증 후 배포'}
+}
 function help(){
  show('사용 안내',`<div class="formbody helptext">
  <h3>업무 요청과 담당자</h3><p>프로젝트를 추가하고 업무를 요청합니다. 동료를 대신해 요청하면 등록자도 함께 기록됩니다. 직원별 업무에서 동료가 맡은 일과 오늘 수행 중인 업무를 볼 수 있습니다.</p>
+ <h3>프로젝트 하위 메뉴</h3><p>왼쪽 화살표로 프로젝트를 펼치거나 프로젝트별 업무에서 하위 메뉴를 추가하세요. 프로젝트마다 최대 2개이며, 숫자는 미마감 업무 수입니다. 업무 상세의 하위 메뉴 변경으로 기존 업무도 분류할 수 있습니다.</p>
+ <h3>내 업무 등록과 검토</h3><p>직접 수행하는 업무는 ‘내 업무 등록’에서 본인 외의 검토자를 지정합니다. 검토자는 제출 후 검토함에서 피드백을 보내거나 마감합니다. 기존 검토자가 사용 중지되면 담당자나 관리자가 상세에서 다시 지정합니다.</p>
  <h3>업무 시작과 예상 마감일</h3><p>상세 내용을 읽은 후 담당자가 ‘내용 확인 완료’를 누릅니다. 요청자 또는 담당자가 예상 마감일을 지정할 수 있으며, 업무를 시작할 때까지 정하면 됩니다. 기존 마감일을 바꿀 때는 사유가 필요합니다.</p>
  <h3>제출과 피드백</h3><p>이메일 보고나 내부 기안은 상세 내용만 적어 제출하세요. 폴더가 있으면 탐색기 주소나 공유 링크를 추가할 수 있습니다. 요청자가 피드백을 보내면 확인 대기로 돌아갑니다. 기존 제출 내역은 그대로 남습니다.</p>
  <h3>PC 알림과 프로그램 종료</h3><p>알림으로 업무 상세를 열어도 자동으로 확인되지 않습니다. 업무 창을 닫아도 알림은 작동합니다. 완전히 종료하려면 오른쪽 위 계정 메뉴나 작업 표시줄 아이콘에서 ‘프로그램 종료’를 선택하세요.</p>
  <div class="context">${client.mode==='team'?'팀 모드에서 등록한 정보는 로그인한 직원들과 공유됩니다.':'연습 모드의 업무는 이 PC에만 저장되며 팀으로 전송되지 않습니다.'}</div>
  <p class="credits">YU Work · Pretendard · Lucide · Tossface</p></div><footer>${button('close','확인','','btn primary')}</footer>`)
 }
+const viewKey=crypto.randomUUID();
+function editing(){return Boolean(dlg.open&&dlg.querySelector('form'))}
+function signalEditing(){
+ if(data&&client.mode==='team')remote('state',{rev:data.rev,view:viewKey,editing:editing()}).catch(()=>{})
+}
+dlg.addEventListener('close',signalEditing);
+
 let busy=false, polling=false, versionNo=0, signing=false;
 const secret=location.hash.slice(1)||sessionStorage.getItem('yu-secret');
 if(location.hash){sessionStorage.setItem('yu-secret',secret);history.replaceState(null,'',location.pathname)}
@@ -401,7 +521,7 @@ function display(packet,explicit=false){
   return
  }
  if(packet.data){
-  if(changed){openAfterClose=null;if(dlg.open)dlg.close();reset();page='all';opened=0}
+  if(changed){expanded.clear();childFilter='all';openAfterClose=null;if(dlg.open)dlg.close();reset();page='all';opened=0}
   data=packet.data;viewer=data.me;data.seen[viewer]=client.seen||'';
   const search=$('#search'),focused=search===document.activeElement,pos=search?.selectionStart;
   render();
@@ -423,6 +543,10 @@ async function control(act,v){
    const next=await remote('prefs',{[act]:!client[act]});display(next);render();settings()
   }
   if(act==='preferences')settings();
+  if(act==='updates'){
+    const packet=await remote('checkUpdate');display(packet);
+    toast(packet.newVersion?'새 버전 v'+packet.newVersion+'을 확인했습니다.':'v'+packet.appVersion+' · 현재 배포된 최신 버전입니다.')
+  }
   if(act==='folder')await remote('folder',{id:opened,round:+v});
   if(act==='switch'){display(await remote('switch',{employee:+v}));go('mine')}
   if(act==='logout')display(await remote('logout'));
@@ -441,9 +565,9 @@ async function submitOp(op,args,form=null,showItem=true){
  try{
   const packet=await remote('change',{op,args});display(packet,true);
   if(op==='member'||op==='status'){dlg.close();accessFilter='all';go('access')}
-  else if(op==='newProject'){dlg.close();go('projects')}
-  else if(showItem){if(op==='new'){reset();page='all';render()}detail(packet.result.id)}
-  toast(msgMap[op])
+  else if(op==='newProject'){dlg.close();if(packet.result.parent!=null)go('project',packet.result.parent,String(packet.result.child));else go('projects')}
+  else if(showItem){if(op==='new'){if(page!=='project')page='all';reset();render()}detail(packet.result.id)}
+  toast(op==='newProject'&&args.parent!=null?'하위 메뉴를 추가했습니다.':op==='change'&&args.child!==undefined?'하위 메뉴를 변경했습니다.':op==='change'&&args.reviewer!==undefined?'검토자를 지정했습니다.':op==='new'&&args.reviewer!==undefined?'본인 업무를 등록했습니다.':msgMap[op])
  }catch(e){
   if(form?.isConnected){
     let err=form.querySelector('.error');if(!err){err=document.createElement('p');err.className='error';form.querySelector('.formbody').append(err)}
@@ -454,11 +578,12 @@ async function submitOp(op,args,form=null,showItem=true){
 dlg.addEventListener('submit',ev=>{
  ev.preventDefault();
  const f=ev.target,op=f.dataset.form,args=Object.fromEntries(new FormData(f));
+ if(op==='publishRelease')return publishRelease(f,args);
  if(f.dataset.i!==undefined)args.i=+f.dataset.i;
  args.version=Number(f.dataset.version||0);
  args.id=opened;
  if(op==='submit'&&args.link?.trim()&&!folderTarget(args.link))return toast('폴더 주소를 확인하거나 비워 두세요.');
- submitOp(op,args,f)
+ submitOp(['assign','classify'].includes(op)?'change':op,args,f)
 });
 
 
@@ -471,12 +596,23 @@ document.addEventListener('click',ev=>{
  if(act==='editMember')return memberDialog(+v);
  if(act==='manageStatus')return statusDialog(+v);
  if(act==='copyPath')return copyPath(v);
+ if(act==='deploy')return deployForm();
+ if(act==='updates')return control(act);
  if(act==='recovery'&&client.mode==='team')return show('비밀번호 완전 초기화',`<div class="formbody helptext"><p>로그아웃하고 이 PC의 로그인 유지 정보를 지웁니다. 다음 화면에서 가입 이메일로 초기화 메일을 요청할 수 있습니다.</p><div class="context">${h(data.members[me()].email)}</div><p>업무와 사용 권한은 그대로 유지됩니다.</p></div><footer>${button('close','취소','','btn')}${button('startRecovery','로그아웃 후 계속','','btn primary')}</footer>`);
  if(['preview','preferences','popup','startup','logout','startRecovery','quit','folder','switch'].includes(act))return control(act,v);
+ if(act==='expand'){
+   const node=b.closest('.treeNode'),id=+v;
+   if(expanded.has(id))expanded.delete(id);else expanded.add(id);
+   node.outerHTML=projectNav(id);return
+ }
+ if(act==='child'){const [id,filter]=v.split('/');return go('project',id,filter)}
+ if(act==='addChild')return childDialog(+v);
+ if(act==='moveChild')return moveChild();
  if(act==='nav')return go(v);
  if(act==='side'){mobile=!mobile;$('.layout').classList.toggle('overlay',mobile);return}
  if(['person','project'].includes(act))return go(act,v);
- if(act==='new'){hideIncoming();return request()}
+ if(act==='new'||act==='selfTask'){hideIncoming();return request(act==='selfTask')}
+ if(act==='replaceReviewer')return replaceReviewer();
  if(act==='detail'){hideIncoming();return detail(v)}
  if(act==='newStaff'||act==='newProject')return addItem(act==='newStaff');
  if(act==='help')return help();
@@ -522,7 +658,7 @@ function loginScreen(mode='login',notice='',address=''){
  const buttons={login:'로그인',signup:'가입하고 인증 메일 받기',recover:'초기화 메일 받기',verify:'인증 메일 받기'};
  const sent=mode==='sent',recovery=mode==='recover'||sent;
  document.title=titles[mode]+' · YU Work';
- root.innerHTML=`<main class="loginWrap"><section class="loginBox"><div class="loginBrand"><span class="wordMark" aria-hidden="true">YU</span><div><strong>YU Work</strong><small>업무 관리 · v1.0.1</small></div></div>
+ root.innerHTML=`<main class="loginWrap"><section class="loginBox"><div class="loginBrand"><span class="wordMark" aria-hidden="true">YU</span><div><strong>YU Work</strong><small>업무 관리 · v${h(client.appVersion||'1.1.0')}</small></div></div>
  <h1>${titles[mode]}</h1>
  <p>${client.configured?copy[mode]:'팀 연결 파일이 없습니다. 관리자에게 팀용 프로그램을 요청하세요.'}</p>
  <form id="loginForm" method="post">
@@ -604,7 +740,11 @@ function loginScreen(mode='login',notice='',address=''){
 async function poll(){
  if(polling||busy||signing)return;
  const last=versionNo;polling=true;
- try{const packet=await remote('state',{rev:data?.rev});if(last===versionNo)display(packet)}
+ try{
+   const packet=await remote('state',{rev:data?.rev,view:viewKey,editing:editing()});
+   if(packet.restarting){signing=true;document.body.innerHTML='<main class="loginWrap"><section class="loginBox"><h2>새 버전으로 다시 시작합니다.</h2><p>새 창이 열리면 이 창을 닫아 주세요.</p></section></main>';window.close();return}
+   if(last===versionNo)display(packet)
+ }
  catch(error){const n=$('#statusLine');if(n){n.hidden=false;n.textContent='프로그램 연결이 끊어졌습니다. YU Work를 다시 열어 주세요.'}}
  finally{polling=false}
 }

@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import webbrowser
+import updates
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -109,6 +110,12 @@ class Desktop:
         self.keep=False
         self.session_note=''
         self.reset_sent={}
+        self.editors={}
+        self.update_prompt=None
+        self.update_busy=False
+        self.restarting=False
+        self.next_update=0
+        self.update_notice=''
         self.stop=threading.Event()
 
     def save(self):
@@ -179,12 +186,68 @@ class Desktop:
         self.db=None
         self.focus=None
         self.keep=False
+        self.update_prompt=None
+        self.editors.clear()
+        self.update_notice=''
+        self.next_update=0
         self.ticket.unlink(missing_ok=True)
         self.mail.put(('clear',None))
+
+    def available(self):
+        if not self.db or self.db.mode!='team':
+            return None
+        info=self.db.data.get('release')
+        if info and updates.version(info['version'])>updates.version(updates.VERSION):
+            return info
+
+    def editing(self):
+        return any(until>time.monotonic() for until in self.editors.values())
+
+    def prompt_update(self,force=False):
+        info=self.available()
+        if (not info or self.warning or self.update_busy or self.restarting or
+            self.editing() or (not force and time.monotonic()<self.next_update)):
+            return
+        if self.update_prompt!=info:
+            self.update_prompt=info
+            self.mail.put(('upgrade',(self.session,info)))
+
+    def postpone(self,seconds=3600):
+        self.next_update=time.monotonic()+seconds
+        self.update_prompt=None
+
+    def install(self,session,info):
+        with self.lock:
+            if (self.session!=session or info!=self.available() or self.update_busy or
+                self.editing() or self.warning or self.stop.is_set()):
+                self.postpone(60)
+                return
+            self.update_busy=True
+            self.update_notice='새 버전의 팀 정보와 파일을 확인하고 있습니다.'
+        try:
+            manifest=updates.stage(self.path,self.cfg,info)
+            with self.lock:
+                if (session!=self.session or self.editing() or self.stop.is_set() or self.warning or
+                    info!=self.available() or time.monotonic()-self.last_ok>30):
+                    self.postpone(60)
+                    self.update_notice=''
+                    return
+                updates.activate(self.path,self.cfg,manifest)
+                self.restarting=True
+                self.mail.put(('restart',None))
+        except Exception as exc:
+            with self.lock:
+                self.postpone(1800)
+                if self.session==session:
+                    self.update_notice=(str(exc) if isinstance(exc,updates.UpdateError) else
+                                        '새 버전을 실행하지 못했습니다.')+' 기존 버전을 유지하며 30분 후 다시 시도합니다.'
+        finally:
+            self.update_busy=False
 
     def notify(self):
         db=self.db
         me=identify(db.data,db.account)
+        self.prompt_update()
         prefs=self.current()
         if not prefs['popup']:
             return
@@ -221,7 +284,8 @@ class Desktop:
                     self.end('동기화 오류가 발생했습니다. 다시 로그인하세요.')
 
     def state(self, rev=None, session=''):
-        out=dict(session=self.session,mode=self.db.mode if self.db else '',warning=self.warning or self.session_note,
+        out=dict(session=self.session,mode=self.db.mode if self.db else '',warning=self.warning or self.update_notice or self.session_note,
+                 appVersion=updates.VERSION,newVersion=(self.available() or {}).get('version',''),
                  configured=bool(self.cfg),startup=self.auto,keep=self.keep,savedLogin=self.ticket.is_file())
         if self.db:
             i=identify(self.db.data,self.db.account)
@@ -234,9 +298,35 @@ class Desktop:
         return out
 
     def dispatch(self, path, values):
+        if path=='deploy':
+            with self.lock:
+                check(self.db and self.db.mode=='team' and values.get('session')==self.session
+                      and identify(self.db.data,self.db.account)==0,'관리자만 배포할 수 있습니다.')
+                check(values.get('confirmed') is True,'팀 전체 배포에 동의해 주세요.')
+            try:
+                info=updates.release_info(values.get('path'),values.get('sha256'))
+                check(updates.version(info['version'])>=updates.version(updates.VERSION),'이전 버전은 배포할 수 없습니다.')
+                updates.verified_binary(info,self.cfg)
+            except updates.UpdateError as exc:
+                raise Error(str(exc)) from None
+            with self.lock:
+                check(self.db and values.get('session')==self.session and not self.restarting)
+                result=self.db.update('member',dict(kind='desktopRelease',**info))
+                self.notify()
+                return dict(self.state(),result=result)
         with self.lock:
+            if self.restarting and path=='state':
+                return {'restarting':True}
+            check(not self.restarting,'업데이트를 적용합니다. 다시 열린 프로그램을 이용하세요.')
             if path=='state':
                 self.ping=time.monotonic()
+                if values.get('session')==self.session and isinstance(values.get('view'),str):
+                    key=values['view'][:64]
+                    self.editors={k:v for k,v in self.editors.items() if v>self.ping}
+                    if values.get('editing'):
+                        self.editors[key]=self.ping+180
+                    else:
+                        self.editors.pop(key,None)
                 return self.state(values.get('rev'),values.get('session'))
             if path=='activate':
                 self.mail.put(('launch',None))
@@ -279,6 +369,12 @@ class Desktop:
                 self.mail.put(('quit',None))
                 return {}
             check(self.db,'다시 로그인하세요.')
+            if path=='checkUpdate':
+                self.synchronize()
+                check(self.db and not self.warning,'팀에 연결한 다음 다시 시도하세요.')
+                self.update_notice=''
+                self.prompt_update(force=True)
+                return self.state()
             if path=='logout':
                 self.end()
                 return self.state()
@@ -318,6 +414,7 @@ class Desktop:
                 self.mail.put(('popup',dict(n,session=self.session,preview=True)))
                 return {}
             if path=='change':
+                check(not (isinstance(values.get('args'),dict) and values['args'].get('kind')=='desktopRelease'))
                 try:
                     response=self.db.update(values.get('op'),values.get('args',{}))
                 except (Denied,Offline):
