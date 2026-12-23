@@ -15,7 +15,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from domain import Error, check, folder, identify, notifications, task, text, visible
+from domain import Error, check, email, folder, identify, notifications, task, text, visible
 from storage import Denied, Firebase, Offline, Practice, dump
 
 BASE=Path(__file__).resolve().parent
@@ -108,6 +108,7 @@ class Desktop:
         self.auto=startup()
         self.keep=False
         self.session_note=''
+        self.reset_sent={}
         self.stop=threading.Event()
 
     def save(self):
@@ -133,6 +134,14 @@ class Desktop:
                 self.ticket.unlink(missing_ok=True)
                 self.session_note='Windows 보안 저장소를 사용할 수 없어 이번에만 로그인합니다.'
 
+    def forget(self):
+        try:
+            self.ticket.unlink(missing_ok=True)
+            self.ticket.with_suffix('.tmp').unlink(missing_ok=True)
+        except OSError:
+            raise Error('이 PC에 저장된 로그인 정보를 지울 수 없습니다. 파일 접근 권한을 확인해 주세요.') from None
+        self.warning=''
+
     def restore(self):
         if self.ticket.exists() and self.cfg:
             try:
@@ -144,7 +153,9 @@ class Desktop:
                 client.resume()
                 client.sync()
                 self.start(client,True)
-            except (OSError,Error,ValueError,KeyError):
+            except Error as exc:
+                self.warning='자동 로그인 실패 · '+str(exc)
+            except (OSError,ValueError,KeyError):
                 self.warning='자동 연결에 실패했습니다. 다시 로그인해 주세요.'
 
     def start(self,db,keep=False):
@@ -211,7 +222,7 @@ class Desktop:
 
     def state(self, rev=None, session=''):
         out=dict(session=self.session,mode=self.db.mode if self.db else '',warning=self.warning or self.session_note,
-                 configured=bool(self.cfg),startup=self.auto,keep=self.keep)
+                 configured=bool(self.cfg),startup=self.auto,keep=self.keep,savedLogin=self.ticket.is_file())
         if self.db:
             i=identify(self.db.data,self.db.account)
             prefs=self.current()
@@ -231,6 +242,10 @@ class Desktop:
                 self.mail.put(('launch',None))
                 return {}
             check(values.get('session')==self.session,'계정이 바뀌었습니다. 창을 다시 열어 주세요.')
+            if path=='forget':
+                check(not self.db)
+                self.forget()
+                return self.state()
             if path=='login':
                 check(not self.db)
                 method=values.get('method')
@@ -239,10 +254,25 @@ class Desktop:
                 else:
                     check(self.cfg,'팀 연결 설정이 없습니다. 관리자에게 문의하세요.')
                     client=Firebase(self.cfg)
+                    if method=='recover':
+                        address=email(values.get('email'))
+                        clock=time.monotonic()
+                        self.reset_sent={k:v for k,v in self.reset_sent.items() if v>clock}
+                        if address in self.reset_sent:
+                            raise Error(f'이미 요청했습니다. {int(self.reset_sent[address]-clock)+1}초 후 다시 요청하세요.')
+                        self.forget()
+                        notice=client.login('recover',address,None)
+                        self.reset_sent[address]=time.monotonic()+60
+                        return dict(self.state(),notice=notice)
                     notice=client.login(method,values.get('email'),values.get('password'))
                     if notice:
                         return {'notice':notice}
-                    client.sync()
+                    try:
+                        client.sync()
+                    except Error as exc:
+                        raise Error('계정 인증 성공 · '+str(exc)) from None
+                    except Exception:
+                        raise Error('계정 인증은 완료됐지만 업무공간을 열지 못했습니다. 관리자에게 오류 코드 SYNC-01을 알려 주세요.') from None
                     self.start(client,values.get('keep') is True)
                 return self.state()
             if path=='quit':
@@ -352,7 +382,8 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):
             return
         except Exception:
-            self.reply(500,{'error':'작업을 처리하지 못했습니다. 연결 상태와 입력 내용을 확인하세요.'})
+            message='로그인 처리 중 오류가 발생했습니다. 프로그램을 종료하고 다시 열어 주세요. (AUTH-01)' if self.path=='/api/login' else '작업을 처리하지 못했습니다. 연결 상태와 입력 내용을 확인하세요.'
+            self.reply(500,{'error':message})
 
 
 def serve(app, port=0):

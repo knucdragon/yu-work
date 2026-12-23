@@ -40,7 +40,7 @@ function goIncoming(id){
 dlg.addEventListener('close',()=>{if(openAfterClose!==null){const next=openAfterClose;openAfterClose=null;goIncoming(next)}});
 
 
-const me=()=>viewer, name=i=>h(data.people[i]), proj=i=>h(data.projects[i]), task=id=>data.tasks.find(t=>t.id===+id);
+const me=()=>viewer, name=i=>h(data.people[i]), proj=i=>h(data.projects[i]), task=id=>data?.tasks.find(t=>t.id===+id);
 let timer;function toast(msg){clearTimeout(timer);const n=$('#notice');n.textContent=msg;if(n.showPopover){n.popover='manual';n.showPopover()}n.classList.add('show');timer=setTimeout(()=>{n.classList.remove('show');if(n.hidePopover)n.hidePopover()},2300)}
 const active=t=>t.s===2&&t.today===day(),late=t=>t.s<3&&t.due&&delta(t.due)<0;
 const applies=(t,g)=>g==='all'||g==='today'&&active(t)||g==='late'&&late(t)||g==='pending'&&t.s<2||g==='doing'&&t.s===2||g==='review'&&t.s===3;
@@ -81,6 +81,7 @@ function pop(){
  el.innerHTML=`<div class="pop ${menu}">${menu==='account'?`<h3>${name(me())} · ${isAdmin()?'관리자':'직원'}</h3><p>${h(data.members[me()].email)}</p>
  ${client.mode==='practice'?`<h3>연습용 계정 전환</h3>${data.people.map((v,i)=>!allowed(i)?'':`<button data-act="switch" data-v="${i}">${av(i)}${h(v)}${i===me()?icon('Check'):''}</button>`).join('')}`:''}
  ${isAdmin()?button('nav','사용 권한 관리','UserRoundCog','linebtn','access'):''}
+ ${client.mode==='team'?button('recovery','비밀번호 완전 초기화','RotateCcw','linebtn'):''}
  ${button('logout',client.mode==='team'?'로그아웃':'연습 종료','UserRound','linebtn')}
  ${button('quit','프로그램 종료','X','linebtn')}`:`<h3>최근 알림</h3><button class="prefsLink" data-act="preferences">${icon("Monitor",17)}PC 알림 설정</button>${alerts().map(a=>`<button data-act="detail" data-v="${a.id}"><div><strong>${name(a.who)} · ${h(a.what)}</strong><p>${h(a.title)}</p><small>${short(a.at)} ${a.at.slice(11,16)}</small></div></button>`).join('')||'<p>새로운 알림이 없습니다.</p>'}`}</div>`
 }
@@ -393,7 +394,7 @@ const msgMap={new:'업무를 요청했습니다.',newProject:'프로젝트를 �
 function display(packet,explicit=false){
  const changed=packet.session!==client.session;
  const last=client.mode;
- client={...client,...packet};
+ client=changed?{...packet}:{...client,...packet};
  const warn=$('#statusLine');warn.hidden=!client.warning;warn.textContent=client.warning||'';
  if(!packet.mode){
   if(changed||!last&&!$('#loginForm')){data=null;viewer=-1;openAfterClose=null;if(dlg.open)dlg.close();loginScreen()}
@@ -425,6 +426,11 @@ async function control(act,v){
   if(act==='folder')await remote('folder',{id:opened,round:+v});
   if(act==='switch'){display(await remote('switch',{employee:+v}));go('mine')}
   if(act==='logout')display(await remote('logout'));
+  if(act==='startRecovery'){
+   const address=data.members[me()].email;
+   display(await remote('logout'));
+   loginScreen('recover','',address)
+  }
   if(act==='quit'){await remote('quit');document.body.innerHTML='<div class="loginWrap"><div class="loginBox"><h2>YU Work를 종료했습니다.</h2><p>이 창을 닫아 주세요.</p></div></div>';window.close();signing=true}
  }catch(err){toast(err.message)}
  finally{busy=false}
@@ -465,7 +471,8 @@ document.addEventListener('click',ev=>{
  if(act==='editMember')return memberDialog(+v);
  if(act==='manageStatus')return statusDialog(+v);
  if(act==='copyPath')return copyPath(v);
- if(['preview','preferences','popup','startup','logout','quit','folder','switch'].includes(act))return control(act,v);
+ if(act==='recovery'&&client.mode==='team')return show('비밀번호 완전 초기화',`<div class="formbody helptext"><p>로그아웃하고 이 PC의 로그인 유지 정보를 지웁니다. 다음 화면에서 가입 이메일로 초기화 메일을 요청할 수 있습니다.</p><div class="context">${h(data.members[me()].email)}</div><p>업무와 사용 권한은 그대로 유지됩니다.</p></div><footer>${button('close','취소','','btn')}${button('startRecovery','로그아웃 후 계속','','btn primary')}</footer>`);
+ if(['preview','preferences','popup','startup','logout','startRecovery','quit','folder','switch'].includes(act))return control(act,v);
  if(act==='nav')return go(v);
  if(act==='side'){mobile=!mobile;$('.layout').classList.toggle('overlay',mobile);return}
  if(['person','project'].includes(act))return go(act,v);
@@ -504,42 +511,96 @@ dlg.addEventListener('click',e=>{if(e.target===dlg&&e.clientX<dlg.getBoundingCli
 let currentDay=day();setInterval(()=>{if(data&&currentDay!==day()){currentDay=day();render();if(dlg.open&&dlg.classList.contains('drawer'))detail()}},30000);
 
 function loginScreen(mode='login',notice='',address=''){
- document.title='로그인 · YU Work';
- const titles={login:'팀 로그인',signup:'첫 가입',recover:'비밀번호 재설정',verify:'인증 메일 재발송'};
- const buttons={login:'로그인',signup:'가입하고 인증 메일 받기',recover:'재설정 메일 받기',verify:'인증 메일 받기'};
- root.innerHTML=`<main class="loginWrap"><section class="loginBox"><div class="loginBrand"><span class="wordMark" aria-hidden="true">YU</span><div><strong>YU Work</strong><small>업무 관리</small></div></div>
+ const titles={login:'팀 로그인',signup:'첫 가입',recover:'비밀번호 완전 초기화',sent:'메일함을 확인해 주세요',verify:'인증 메일 재발송'};
+ const copy={
+  login:'가입한 이메일과 YU Work 전용 비밀번호를 입력하세요.',
+  signup:'관리자가 등록한 이메일과 새 비밀번호를 입력하세요. 가입 후 메일 인증이 필요합니다.',
+  verify:'가입할 때 사용한 이메일과 YU Work 비밀번호로 인증 메일을 다시 받을 수 있습니다.',
+  recover:'이전 비밀번호 없이 가입한 메일에서 새 비밀번호를 설정할 수 있습니다.',
+  sent:'가입된 주소라면 아래 메일함으로 비밀번호 재설정 링크가 도착합니다.'
+ };
+ const buttons={login:'로그인',signup:'가입하고 인증 메일 받기',recover:'초기화 메일 받기',verify:'인증 메일 받기'};
+ const sent=mode==='sent',recovery=mode==='recover'||sent;
+ document.title=titles[mode]+' · YU Work';
+ root.innerHTML=`<main class="loginWrap"><section class="loginBox"><div class="loginBrand"><span class="wordMark" aria-hidden="true">YU</span><div><strong>YU Work</strong><small>업무 관리 · v1.0.1</small></div></div>
  <h1>${titles[mode]}</h1>
- <p>${client.configured?(mode==='signup'?'관리자가 등록한 이메일과 YU Work 전용 새 비밀번호를 입력하세요. 가입 후 이메일 인증이 필요합니다.':'처음이라면 아래 ‘첫 가입’에서 이메일을 인증하세요. 로그인하면 팀 업무와 PC 알림이 연결됩니다.'):'팀 연결 파일이 없습니다. 관리자에게 팀용 프로그램을 요청하세요.'}</p>
- <form id="loginForm">
- ${client.configured?`${label('이메일',`<input name="email" type="email" required autocomplete="username" value="${h(address)}" placeholder="name@example.com">`)}
- ${mode==='recover'?'':label('비밀번호',`<input name="password" type="password" required autocomplete="${mode==='signup'?'new-password':'current-password'}" maxlength="256" placeholder="${mode==='signup'?'10자 이상 입력하세요':'비밀번호를 입력하세요'}">`)}
- ${mode==='login'?'<label class="check"><input type="checkbox" name="keep">이 PC에서 로그인 유지</label>':''}
- <p class="formMsg" role="status" hidden></p>
- <button type="submit" class="btn primary big">${buttons[mode]}</button>`:''}
+ <p>${client.configured?copy[mode]:'팀 연결 파일이 없습니다. 관리자에게 팀용 프로그램을 요청하세요.'}</p>
+ <form id="loginForm" method="post">
+ ${client.configured?(sent?`<div class="resetSteps"><bdi>${h(address)}</bdi>
+   <ol><li>최근에 받은 메일의 링크를 여세요.</li><li>열린 페이지에서 새 비밀번호를 저장하세요.</li><li>이 창으로 돌아와 다시 로그인하세요.</li></ol>
+   <small>메일이 없으면 스팸함과 가입 주소를 확인하세요. 링크가 만료됐다면 메일을 다시 요청하세요.</small></div>
+   <p class="formMsg" role="status" hidden></p>
+   <button type="button" class="btn primary big" data-login="updated">새 비밀번호로 로그인</button>`:`
+   ${label('이메일',`<input name="email" type="email" required maxlength="254" autocomplete="username" value="${h(address)}" placeholder="name@example.com">`)}
+   ${recovery?'<div class="resetSteps">메일을 요청하면 이 PC의 로그인 유지 정보만 지웁니다. 메일에서 새 비밀번호를 저장할 때까지 기존 비밀번호로 로그인할 수 있습니다.<small>직원 권한과 업무 기록은 그대로 유지됩니다.</small></div>':label('비밀번호',`<input name="password" type="password" required autocomplete="${mode==='signup'?'new-password':'current-password'}" maxlength="256" ${mode==='signup'?'minlength="10"':''} placeholder="${mode==='signup'?'10자 이상 입력하세요':'비밀번호를 입력하세요'}">`)}
+   ${mode==='login'?'<label class="check"><input type="checkbox" name="keep">이 PC에서 로그인 유지</label>':''}
+   <p class="formMsg" role="status" hidden></p>
+   <button type="submit" class="btn primary big">${buttons[mode]}</button>`):''}
  </form>
- <div class="loginLinks">${client.configured?(mode==='login'?['signup','verify','recover']:['login']).map(k=>`<button data-login="${k}">${titles[k]}</button>`).join(''):''}</div>
- <div class="localOption"><button class="btn" data-login="practice">${icon('Monitor',18)}이 PC에서 연습하기</button><small>연습 데이터는 팀 업무와 분리됩니다.</small></div>
+ ${mode==='login'&&client.configured?'<button class="recoverLink" data-login="recover">비밀번호 완전 초기화</button>':''}
+ <div class="loginLinks">${client.configured?(mode==='login'?['signup','verify']:['login']).map(k=>`<button data-login="${k}">${k==='login'?'로그인으로 돌아가기':titles[k]}</button>`).join(''):''}
+ ${sent?'<button data-login="resend">메일 재발송</button><button data-login="recover">주소 수정</button>':''}
+ ${mode==='login'&&client.savedLogin?'<button data-login="forget">이 PC의 로그인 정보 지우기</button>':''}</div>
+ ${mode==='login'?`<div class="localOption"><button class="btn" data-login="practice">${icon('Monitor',18)}이 PC에서 연습하기</button><small>연습 데이터는 팀 업무와 분리됩니다.</small></div>`:''}
  <button class="exitLogin" data-login="quit">프로그램 종료</button></section></main>`;
  const form=$('#loginForm'),msg=form.querySelector('.formMsg');
- if(notice&&msg){msg.textContent=notice;msg.classList.add('good');msg.hidden=false}
+ function message(content,ok){
+  if(!msg)return toast(content);
+  msg.textContent=content;msg.classList.toggle('good',ok);msg.hidden=false
+ }
+ if(notice)message(notice,true);
+ if(sent){
+  const btn=root.querySelector('[data-login=resend]'),until=Date.now()+60000;
+  const tick=()=>{
+   if(!btn.isConnected)return;
+   const seconds=Math.ceil((until-Date.now())/1000);
+   btn.disabled=seconds>0;
+   btn.textContent=seconds>0?`${seconds}초 후 재발송`:'메일 재발송';
+   if(seconds>0)setTimeout(tick,1000)
+  };tick()
+ }
  async function enter(method){
    if(busy)return;busy=signing=true;versionNo++;
-   form.querySelectorAll('button').forEach(el=>el.disabled=true);
    const values=Object.fromEntries(new FormData(form));
+   const target=(values.email??address).trim();
+   const submit=form.querySelector('[type=submit]');
+   if(submit){submit.disabled=true;submit.textContent=method==='recover'?'메일 요청 중…':'확인 중…'}
    try{
-    const packet=await remote('login',{method,...(method==='practice'?{}:values),keep:!!values.keep});
-    if(packet.notice)loginScreen('login',packet.notice,values.email);
+    if(method==='forget'){
+     display(await remote('forget'));loginScreen('login','이 PC에 저장된 로그인 정보를 지웠습니다.',target);return
+    }
+    const fields={method};
+    if(method!=='practice')fields.email=target;
+    if(['login','verify','signup'].includes(method))fields.password=values.password;
+    if(method==='login')fields.keep=!!values.keep;
+    const packet=await remote('login',fields);
+    if(method==='recover'){
+      display(packet);loginScreen('sent','',target)
+    }else if(packet.notice)loginScreen('login',packet.notice,target);
     else display(packet)
-   }catch(e){if(msg){msg.hidden=false;msg.textContent=e.message;msg.classList.remove('good')}else toast(e.message)}
-   finally{busy=signing=false;form.querySelectorAll('button').forEach(el=>el.disabled=false)}
+   }catch(e){
+     message(e instanceof TypeError?'프로그램에 연결할 수 없습니다. YU Work를 다시 열어 주세요.':e.message,false)
+   }finally{
+    busy=signing=false;
+    if(submit){submit.disabled=false;submit.textContent=buttons[mode]}
+   }
  }
- form.onsubmit=e=>{e.preventDefault();enter(mode)};
+ form.onsubmit=e=>{e.preventDefault();if(!sent)enter(mode)};
  root.querySelectorAll('[data-login]').forEach(el=>el.onclick=()=>{
   if(busy)return;
-  const k=el.dataset.login;if(k==='quit')return control(k);if(k==='practice')return enter(k);
-  loginScreen(k,'',form.elements.email?.value||'')
+  const k=el.dataset.login;
+  if(k==='quit')return control(k);
+  if(k==='practice'||k==='forget')return enter(k);
+  if(k==='resend')return enter('recover');
+  const target=form.elements.email?.value??address;
+  if(k==='updated'){
+    loginScreen('login','메일에서 저장한 새 비밀번호를 입력하세요.',target);
+    $('#loginForm').elements.password.focus();return
+  }
+  loginScreen(k,'',target)
  })
 }
+
 async function poll(){
  if(polling||busy||signing)return;
  const last=versionNo;polling=true;

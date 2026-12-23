@@ -55,27 +55,39 @@ def validate_config(cfg):
           and re.fullmatch(r'AIza[\w-]{35}',cfg.get('apiKey','')), 'Firebase 연결 파일을 확인하세요.')
 
 
-def http(url, body=None, method='POST', form=False):
+def auth_request(url, body, form=False):
     data = None
     if body is not None:
         data = (urllib.parse.urlencode(body) if form else dump(body)).encode('utf-8')
     headers = {'Content-Type':'application/x-www-form-urlencoded' if form else 'application/json'}
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    headers['X-Firebase-Locale']='ko'
+    req = urllib.request.Request(url, data=data, method='POST', headers=headers)
     try:
         with urllib.request.urlopen(req,timeout=12) as r:
-            return json.load(r)
+            result=json.load(r)
+            if not isinstance(result,dict):
+                raise ValueError('response')
+            return result
     except urllib.error.HTTPError as exc:
-        if '.json?' in url and exc.code in (401,403):
-            raise Denied('접근이 허용되지 않았습니다. 등록 이메일과 권한 상태를 확인하세요.') from None
         try:
             code = json.load(exc)['error']['message'].split(' :')[0]
-        except (KeyError,TypeError,ValueError):
+        except (KeyError,TypeError,ValueError,AttributeError,OSError,http.client.HTTPException):
             code = ''
+        finally:
+            exc.close()
+        if code=='EMAIL_NOT_FOUND' and body.get('requestType')=='PASSWORD_RESET':
+            return {}
+        credentials='이메일 또는 YU Work 비밀번호가 맞지 않습니다. 비밀번호를 잊었다면 ‘비밀번호 완전 초기화’를 선택하세요.'
         errors = {'EMAIL_EXISTS':'가입된 이메일입니다. 로그인해 주세요.',
           'TOO_MANY_ATTEMPTS_TRY_LATER':'시도 횟수를 초과했습니다. 잠시 후 다시 시도하세요.',
-          'INVALID_LOGIN_CREDENTIALS':'이메일 또는 비밀번호를 확인하세요.',
-          'INVALID_PASSWORD':'이메일 또는 비밀번호를 확인하세요.',
-          'EMAIL_NOT_FOUND':'이메일 또는 비밀번호를 확인하세요.',
+          'INVALID_LOGIN_CREDENTIALS':credentials,
+          'INVALID_PASSWORD':credentials,
+          'EMAIL_NOT_FOUND':credentials,
+          'INVALID_EMAIL':'올바른 이메일을 입력하세요.',
+          'WEAK_PASSWORD':'비밀번호가 너무 약합니다. 다른 비밀번호를 설정해 주세요.',
+          'QUOTA_EXCEEDED':'인증 요청 한도에 도달했습니다. 나중에 다시 시도하세요.',
+          'OPERATION_NOT_ALLOWED':'이메일 로그인이 꺼져 있습니다. 관리자에게 문의하세요.',
+          'API_KEY_INVALID':'팀 인증 설정을 확인해 주세요. 관리자에게 최신 프로그램을 요청하세요.',
           'USER_DISABLED':'비활성화된 계정입니다.',
           'INVALID_GRANT':'로그인이 만료되었습니다. 다시 로그인하세요.',
           'TOKEN_EXPIRED':'로그인이 만료되었습니다. 다시 로그인하세요.',
@@ -83,8 +95,8 @@ def http(url, body=None, method='POST', form=False):
         if exc.code >= 500:
             raise Offline('Firebase 응답이 지연되고 있습니다.') from None
         raise Denied(errors.get(code,'서버에서 요청을 거부했습니다. 계정과 연결 설정을 확인하세요.')) from None
-    except (ValueError, OSError, TimeoutError):
-        raise Offline('연결할 수 없습니다. 인터넷 연결을 확인하세요.') from None
+    except (ValueError, OSError, http.client.HTTPException):
+        raise Offline('인증 서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.') from None
 
 
 class Firebase:
@@ -100,38 +112,48 @@ class Firebase:
 
     def auth(self, method, **values):
         url='https://identitytoolkit.googleapis.com/v1/accounts:'+method+'?key='+self.cfg['apiKey']
-        return http(url, values)
+        return auth_request(url, values)
 
     def login(self, method, address, password):
         address = email(address)
         if method == 'recover':
             self.auth('sendOobCode',requestType='PASSWORD_RESET',email=address)
-            return '등록한 계정의 메일함에서 비밀번호 재설정 안내를 확인하세요.'
+            return '가입한 주소라면 비밀번호 재설정 메일이 도착합니다.'
         check(method in ('signup','login','verify'))
         check(isinstance(password,str) and 1 <= len(password) <= 256,'비밀번호를 입력하세요.')
         if method == 'signup':
             check(len(password)>=10,'새 비밀번호는 10자 이상으로 설정하세요.')
         credentials=self.auth('signUp' if method=='signup' else 'signInWithPassword',
                               email=address,password=password,returnSecureToken=True)
-        token=credentials['idToken']
+        token=credentials.get('idToken')
+        check(token,'인증 서버에서 로그인 정보를 받지 못했습니다. 다시 시도하세요.')
         if method in ('signup','verify'):
             self.auth('sendOobCode',requestType='VERIFY_EMAIL',idToken=token)
             return '인증 메일을 보냈습니다. 받은 편지함이나 스팸함에서 링크를 누른 후 로그인하세요.'
-        self.refresh=credentials['refreshToken']
-        self.account=address
-        self.resume()
+        self.use_session(token,credentials.get('refreshToken'),credentials.get('expiresIn'),address)
         return ''
 
     def resume(self):
-        r=http('https://securetoken.googleapis.com/v1/token?key='+self.cfg['apiKey'],
+        r=auth_request('https://securetoken.googleapis.com/v1/token?key='+self.cfg['apiKey'],
                {'grant_type':'refresh_token','refresh_token':self.refresh},form=True)
-        self.token=r['id_token']
-        self.refresh=r['refresh_token']
-        self.expires=time.monotonic()+min(3300,int(r['expires_in'])-90)
-        record=self.auth('lookup',idToken=self.token)['users'][0]
-        if not record.get('emailVerified'):
+        self.use_session(r.get('id_token') or r.get('access_token'),r.get('refresh_token'),r.get('expires_in'),self.account)
+
+    def use_session(self,token,refresh,lifetime,expected):
+        try:
+            ttl=int(lifetime)
+        except (ValueError,TypeError,OverflowError):
+            ttl=0
+        check(token and refresh and ttl>90,'로그인 정보가 유효하지 않습니다. 다시 로그인하세요.')
+        records=self.auth('lookup',idToken=token).get('users')
+        check(isinstance(records,list) and len(records)==1 and isinstance(records[0],dict),
+              '계정 정보를 확인하지 못했습니다. 다시 로그인하세요.')
+        record=records[0]
+        if record.get('emailVerified') is not True:
             raise Denied('이메일 인증이 필요합니다. 가입 메일을 확인하거나 인증 메일 재발송을 선택하세요.')
-        self.account=email(record['email'])
+        account=email(record.get('email'))
+        check(not expected or expected==account,'계정이 변경되었습니다. 다시 로그인하세요.')
+        self.token,self.refresh,self.account=token,refresh,account
+        self.expires=time.monotonic()+min(3300,ttl-90)
 
     def db(self, path='', update=None, **query):
         if time.monotonic()>=self.expires:
@@ -151,7 +173,7 @@ class Firebase:
                 response=self.connection.getresponse()
                 raw=response.read()
                 if response.status in (401,403):
-                    raise Denied('접근이 허용되지 않았습니다. 등록 이메일과 권한 상태를 확인하세요.')
+                    raise Denied('팀 업무에 접근할 권한이 없습니다. 관리자에게 등록 이메일과 사용 권한을 확인해 주세요.')
                 if response.status!=200:
                     raise Offline('데이터베이스 연결 설정을 확인하세요. 응답 코드 '+str(response.status))
                 return json.loads(raw)
@@ -160,7 +182,9 @@ class Firebase:
                     self.connection.close()
                 self.connection=None
                 if not read or attempt:
-                    raise Offline('동기화 연결이 끊어졌습니다. 다시 제출하기 전에 저장 여부를 확인하세요.') from None
+                    if read:
+                        raise Offline('업무 서버와 연결하지 못했습니다. 네트워크를 확인하고 다시 시도하세요.') from None
+                    raise Offline('저장 중 연결이 끊어졌습니다. 다시 제출하기 전에 저장 여부를 확인하세요.') from None
 
     def apply_remote(self,event):
         accepted=True
@@ -184,9 +208,11 @@ class Firebase:
 
     def sync(self):
         head=self.db('/head')
-        if not head:
+        if head is None and self.seq==0:
             self.publish('init',{'name':self.cfg.get('ownerName','관리자')})
             head=self.db('/head')
+        check(isinstance(head,dict) and type(head.get('seq')) is int and head['seq']>=max(self.seq,1),
+              '업무공간의 초기 정보를 읽지 못했습니다. 다시 로그인하세요.')
         if head['seq'] > self.seq:
             events=self.db('/events',orderBy='"seq"',startAt=self.seq+1,endAt=head['seq']) or {}
             for event in sorted(events.values(),key=lambda e:e['seq']):

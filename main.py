@@ -244,6 +244,7 @@ def main():
 def self_test():
     """Offline checks for the packaged program. No real team login or registry edits."""
     import tempfile
+    from unittest.mock import patch
     from storage import validate_config
     cfg=load_config()
     if cfg:
@@ -260,6 +261,22 @@ def self_test():
         for item in ('/','/style.css','/app.js','/icons.js','/PretendardVariable.ttf'):
             with urllib.request.urlopen(base+item,timeout=5) as r:
                 assert r.status==200 and len(r.read())>100
+        # Exercise the packaged HTTP handler, authentication and first RTDB sync.
+        # Substitute only the external endpoints, leaving Firebase.db intact.
+        if cfg:
+            demo='owner@example.org'
+            auth=[dict(idToken='test',refreshToken='test',expiresIn='3600'),
+                  dict(users=[dict(email=demo,emailVerified=True)]),{}]
+            event=dict(seq=1,op='init',actor=demo,payload=json.dumps(dict(name='Admin')))
+            with patch('storage.auth_request',side_effect=auth), patch('http.client.HTTPSConnection') as https:
+                reply=https.return_value.getresponse.return_value
+                reply.status=200
+                reply.read.side_effect=[b'null',b'{}',b'{"seq":1}',json.dumps({'e':event}).encode()]
+                state=post('login',method='login',email=demo,password='offline-test')
+                assert state['mode']=='team' and state['data']['me']==0
+                assert [c.args[0] for c in https.return_value.request.call_args_list]==['GET','PATCH','GET','GET']
+                post('logout')
+                assert post('login',method='recover',email=demo)['notice']
         post('login',method='practice')
         post('change',op='member',args=dict(i=-1,personName='Test',email='test@example.org'))
         post('change',op='new',args=dict(p=0,r=0,a=1,title='Notification',body='Test'))

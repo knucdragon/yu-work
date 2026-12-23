@@ -171,6 +171,17 @@ form[data-form="submit"] textarea{min-height:139px;line-height:1.6}
 .loginLinks{display:flex;align-items:center;justify-content:center;gap:14px;margin:16px 0 21px;flex-wrap:wrap}
 .loginLinks button,.exitLogin{font-size:.86rem;color:var(--mid);font-weight:550}
 .loginLinks button:first-child{color:#155798;font-weight:640}
+.recoverLink{display:block;margin:14px auto 0;font-size:.94rem;color:#155798;font-weight:690;padding:4px}
+.loginLinks button:hover,.recoverLink:hover,.exitLogin:hover{text-decoration:underline;text-underline-offset:4px}
+.resetSteps{background:#f2f6fb;border-radius:13px;padding:16px 18px;color:#344e6c;font-size:.92rem;line-height:1.6;word-break:keep-all}
+.resetSteps bdi{font-weight:690;color:var(--yu);overflow-wrap:anywhere}
+.resetSteps ol{margin:10px 0 12px;padding-left:20px}
+.resetSteps li{padding-left:2px;margin:5px 0}
+.resetSteps small{margin-top:10px;color:#526780;line-height:1.55}
+.loginBox .formMsg[hidden]{display:none}
+.loginBox .exitLogin{margin-top:13px}
+.loginBox .loginLinks{gap:8px 14px;margin:12px 0 18px}
+.loginBox .loginLinks button:disabled{cursor:default;text-decoration:none}
 .localOption{text-align:center;padding-top:20px;border-top:1px solid var(--line)}
 .localOption small{margin-top:9px;font-size:.81rem}
 .exitLogin{margin:18px auto 0;display:block;color:var(--muted)}
