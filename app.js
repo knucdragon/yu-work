@@ -57,6 +57,8 @@ const personal=t=>t.r===t.a;
 const reviewer=t=>personal(t)?t.reviewer:t.r;
 const needsReviewer=t=>personal(t)&&t.s!==4&&!allowed(reviewer(t));
 const forReview=t=>t.s===3&&reviewer(t)===me()&&t.a!==me();
+const taskCode=t=>t.requestId?`YU-${t.requestId}-${t.part}`:'YU-'+t.id;
+const batchTag=t=>t.requestId?`<span class="batchTag">${icon('UsersRound',14)}${t.recipientCount}명 동시 요청</span>`:'';
 const selfTag=t=>personal(t)?'<span class="selfTag">본인 업무</span>':'';
 function alerts(){
  return data.tasks.filter(t=>t.r===me()||t.a===me()||reviewer(t)===me()).flatMap(t=>t.events.filter(e=>e.who!==me()||(t.a===me()&&e.what==="업무 요청"&&t.r!==me())).map(e=>({...e,id:t.id,title:t.title}))).sort((a,b)=>b.at.localeCompare(a.at)).slice(0,24)
@@ -298,7 +300,7 @@ function base(){
  return data.tasks.filter(t=>page==='today'?active(t):page==='mine'?t.a===me():page==='sent'?t.r===me():page==='review'?forReview(t):page==='person'?t.a===person:page==='project'?t.p===project&&belongs(t,childFilter):true)
 }
 function matching(t){
- return (pf===''||+pf===t.p)&&(af===''||+af===t.a)&&(sf===''||+sf===t.s)&&(!q||[t.title,t.body,data.projects[t.p],childrenAt(t.p)[t.child],data.people[t.r],data.people[t.a],data.people[reviewer(t)],t.feedback,'YU-'+t.id].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
+ return (pf===''||+pf===t.p)&&(af===''||+af===t.a)&&(sf===''||+sf===t.s)&&(!q||[t.title,t.body,data.projects[t.p],childrenAt(t.p)[t.child],data.people[t.r],data.people[t.a],data.people[reviewer(t)],t.feedback,taskCode(t)].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
 }
 function list(){
  const out=base().filter(t=>applies(t,group)&&matching(t));
@@ -320,10 +322,10 @@ function sun(t){
  return `<button type="button" data-act="today" data-v="${t.id}" class="sun ${active(t)?'on':''}" title="${active(t)?'오늘 수행 중':'오늘 업무로 표시'}" aria-label="${active(t)?'오늘 업무에서 제외':'오늘 업무로 지정'}" aria-pressed="${active(t)}">${icon('SunMedium',22)}</button>`
 }
 function row(t){
- return `<tr tabindex="0" data-act="detail" data-v="${t.id}"><td class="subject"><div class="titlecell"><b>${h(t.title)}</b>${selfTag(t)}${tag(t)}</div><div class="sub">${dot(t.p)}<span>${projectPath(t)}</span></div></td><td class="who"><button data-act="person" data-v="${t.a}">${av(t.a)}<span>${name(t.a)}</span></button></td><td class="requester">${name(t.r)}${personal(t)?`<small>검토 · ${allowed(reviewer(t))?name(reviewer(t)):t.s===4?'기존 업무':'지정 필요'}</small>`:''}</td><td>${badge(t)}</td><td class="due">${dateCell(t)}</td><td class="suncol">${t.s===2?sun(t):'<span class="muted">–</span>'}</td><td class="chev">${icon('ChevronRight',17)}</td></tr>`
+ return `<tr tabindex="0" data-act="detail" data-v="${t.id}"><td class="subject"><div class="titlecell"><b>${h(t.title)}</b>${batchTag(t)}${selfTag(t)}${tag(t)}</div><div class="sub">${dot(t.p)}<span>${projectPath(t)}</span></div></td><td class="who"><button data-act="person" data-v="${t.a}">${av(t.a)}<span>${name(t.a)}</span></button></td><td class="requester">${name(t.r)}${personal(t)?`<small>검토 · ${allowed(reviewer(t))?name(reviewer(t)):t.s===4?'기존 업무':'지정 필요'}</small>`:''}</td><td>${badge(t)}</td><td class="due">${dateCell(t)}</td><td class="suncol">${t.s===2?sun(t):'<span class="muted">–</span>'}</td><td class="chev">${icon('ChevronRight',17)}</td></tr>`
 }
 function board(ts){
- return `<div class="board">${states.map((st,s)=>`<section>${badge({s})} <b>${ts.filter(t=>t.s===s).length}</b>${ts.filter(t=>t.s===s).map(t=>`<button class="card" data-act="detail" data-v="${t.id}"><span class="sub">${dot(t.p)}<span>${projectPath(t)}</span></span><b>${h(t.title)}</b>${selfTag(t)}${tag(t)}<div>${av(t.a)}${name(t.a)}${active(t)?icon('SunMedium',16):''}${dateCell(t)}</div></button>`).join('')}</section>`).join('')}</div>`
+ return `<div class="board">${states.map((st,s)=>`<section>${badge({s})} <b>${ts.filter(t=>t.s===s).length}</b>${ts.filter(t=>t.s===s).map(t=>`<button class="card" data-act="detail" data-v="${t.id}"><span class="sub">${dot(t.p)}<span>${projectPath(t)}</span></span><b>${h(t.title)}</b>${batchTag(t)}${selfTag(t)}${tag(t)}<div>${av(t.a)}${name(t.a)}${active(t)?icon('SunMedium',16):''}${dateCell(t)}</div></button>`).join('')}</section>`).join('')}</div>`
 }
 function taskArea(ts){
  if(!ts.length)return `<div class="empty">${face("📁")}<b>${q||sf||pf||af||group!=='all'?'조건에 맞는 업무가 없습니다.':page==='review'?'검토할 결과물이 없습니다.':page==='today'?'오늘로 표시한 진행 업무가 없습니다.':'등록된 업무가 없습니다.'}</b>${q||sf||pf||af||group!=='all'?button('clear','필터 초기화','RotateCcw','btn'):button('nav','업무 현황 보기','','btn','all')}</div>`;
@@ -335,7 +337,7 @@ function grouped(ts,staff){
  if(!all.length&&q)return '';
  return `<article><button class="gtitle" data-act="${staff?'person':'project'}" data-v="${i}">${staff?av(i):dot(i)}<strong>${h(label)}</strong>${staff&&!allowed(i)?'<small>사용 중지</small>':staff&&i===me()?'<small>나</small>':''}${icon('ChevronRight')}</button>
  ${staff?'':projectTabs(i,true)}<div class="totals">오늘 <b>${tasks.filter(active).length}</b>진행 중 <b>${tasks.filter(t=>t.s===2).length}</b>검토 대기 <b>${tasks.filter(t=>t.s===3).length}</b>마감 <b>${all.length-tasks.length}</b></div>
- ${tasks.map(t=>`<button class="gitem" data-act="detail" data-v="${t.id}"><div><b>${active(t)?icon('SunMedium',16):''}${h(t.title)}</b><small>${staff?projectPath(t):name(t.a)} · ${short(t.due)}${t.round?' · 피드백 '+t.round+'회':''}</small></div>${badge(t)}</button>`).join('')||'<div class="blank">미완료 업무가 없습니다.</div>'}</article>`}).join('')||'<div class="empty">검색 결과가 없습니다.</div>'}</div>`
+ ${tasks.map(t=>`<button class="gitem" data-act="detail" data-v="${t.id}"><div><b>${active(t)?icon('SunMedium',16):''}${h(t.title)}</b><small>${staff?projectPath(t):name(t.a)}${t.requestId?' · '+t.recipientCount+'명 동시 요청':''} · ${short(t.due)}${t.round?' · 피드백 '+t.round+'회':''}</small></div>${badge(t)}</button>`).join('')||'<div class="blank">미완료 업무가 없습니다.</div>'}</article>`}).join('')||'<div class="empty">검색 결과가 없습니다.</div>'}</div>`
 }
 function renderMain(){
  if(!allowed(me()))return;if(page==='access')return renderAccess();
@@ -451,35 +453,94 @@ function reviewerInput(id){
  return label('검토자 <span class="reqMark">(필수)</span>',`<div class="select"><select name="reviewer" aria-label="검토자" required><option value="" selected disabled>${prompt}</option>${eligible}</select>${icon('ChevronDown',15)}</div>`)
   +`<p class="reviewerHint">${eligible?'선택한 직원에게 결과물을 제출합니다. 해당 직원만 피드백과 최종 마감을 처리할 수 있습니다.':isAdmin()?'사용 권한 관리에서 다른 직원을 추가하거나 사용을 재개해 주세요.':'관리자에게 다른 직원의 사용 권한 등록을 요청하세요.'}</p>`
 }
-function updateReviewer(f){
- const assigned=+f.elements.a.value, self=assigned===+f.elements.r.value;
- const slot=f.querySelector('.reviewSlot');
- slot.innerHTML=self?reviewerInput(assigned):'';
- slot.hidden=!self;
- const submit=f.querySelector('[type=submit]');
- submit.textContent=self?'업무 등록':'요청 등록';
- submit.disabled=self&&!data.people.some((_,i)=>i!==assigned&&allowed(i))
+function recipientPicker(selected){
+ const ids=data.people.map((_,i)=>i).filter(allowed);
+ return `<section class="recipientPicker" role="group" aria-label="담당자 선택">
+ <div class="recipientHead"><span>담당자 <b class="recipientCount" aria-live="polite"></b></span>
+ <div>${button('selectOthers','요청자 제외 전체','','linkPick')}${button('clearRecipients','선택 해제','','linkPick')}</div></div>
+ ${ids.length>6?`<input type="search" class="recipientSearch" placeholder="직원 이름 검색" aria-label="담당자 검색">`:''}
+ <div class="recipientList">${ids.map(i=>`<label class="recipientOption">
+ <input type="checkbox" name="recipients" value="${i}" ${selected===i?'checked':''} aria-label="${name(i)}">
+ <span>${name(i)}</span>${i===me()?'<small>나</small>':''}</label>`).join('')}</div>
+ <p class="recipientNone" hidden>일치하는 직원이 없습니다.</p>
+ <p class="recipientGuide" aria-live="polite"></p>
+ </section>`
 }
+function selectedPeople(f){
+ if(f.elements.a)return [+f.elements.a.value];
+ return Array.from(f.querySelectorAll('input[name=recipients]:checked'),el=>+el.value)
+}
+function filterRecipients(f){
+ const q=f.querySelector('.recipientSearch')?.value.trim().toLowerCase()||'';
+ const rows=[...f.querySelectorAll('.recipientOption')];
+ for(const row of rows)row.hidden=!row.querySelector('span').textContent.toLowerCase().includes(q);
+ f.querySelector('.recipientNone').hidden=rows.some(el=>!el.hidden)
+}
+function pickRecipients(f,others){
+ const r=+f.elements.r.value;
+ for(const check of f.querySelectorAll('[name=recipients]'))check.checked=others&&+check.value!==r;
+ const search=f.querySelector('.recipientSearch');
+ if(search)search.value='';
+ filterRecipients(f);updateReviewer(f)
+}
+function updateReviewer(f){
+ const ids=selectedPeople(f),count=ids.length,r=+f.elements.r.value,self=ids.includes(r);
+ const slot=f.querySelector('.reviewSlot'),picker=f.querySelector('.recipientPicker');
+ if(picker){
+  picker.querySelector('.recipientCount').textContent=count+'명 선택';
+  picker.querySelector('[data-act=clearRecipients]').disabled=!count;
+  picker.querySelector('[data-act=selectOthers]').disabled=picker.querySelectorAll('[name=recipients]').length<2;
+  picker.querySelector('.recipientGuide').textContent=count>1?
+   '담당자별로 업무 '+count+'건을 만듭니다. 진행 상황과 제출 결과는 각각 기록됩니다.':
+   count===1?'여러 명을 선택해 한 번에 요청할 수 있습니다.':'한 명 이상 선택하세요. 여러 명을 선택할 수 있습니다.'
+ }
+ if(!self){slot.replaceChildren();delete slot.dataset.owner}
+ else if(slot.dataset.owner!==String(r)){
+  slot.dataset.owner=r;
+  slot.innerHTML=reviewerInput(r)
+ }
+ slot.hidden=!self;
+ if(self&&count>1)slot.querySelector('.field>span').innerHTML=`${name(r)} 님 본인 업무 검토자 <span class="reqMark">(필수)</span>`;
+ else if(self)slot.querySelector('.field>span').innerHTML='검토자 <span class="reqMark">(필수)</span>';
+ const submit=f.querySelector('[type=submit]');
+ submit.textContent=count>1?count+'명에게 요청':self?'업무 등록':'요청 등록';
+ submit.disabled=!count||self&&!data.people.some((_,i)=>i!==r&&allowed(i))
+}
+dlg.addEventListener('input',e=>{
+ if(e.target.matches('.recipientSearch'))filterRecipients(e.target.form)
+});
 dlg.addEventListener('change',e=>{
  const f=e.target.form;
  if(f?.dataset.form==='new'&&e.target.name==='p')updateChild(f);
- if(f?.dataset.form==='new'&&['a','r'].includes(e.target.name))updateReviewer(f)
+ if(f?.dataset.form==='new'&&['recipients','r'].includes(e.target.name))updateReviewer(f)
 });
 function request(own=false){
  if(!own&&page==='person'&&!allowed(person))return toast('사용이 중지된 직원에게는 업무를 요청할 수 없습니다.');
- const next=data.people.map((_,i)=>(me()+i+1)%data.people.length).find(allowed);
- const assignee=page==='person'?person:page==='mine'?me():next;
  const people=own?`<input type="hidden" name="r" value="${me()}"><input type="hidden" name="a" value="${me()}"><div class="selfPerson">${av(me())}<div><small>요청자 · 담당자</small><strong>${name(me())}</strong></div></div>`:
-  `<div class="pair">${label('요청자',personSelector('r','요청자',me()))}${label('담당자',personSelector('a','담당자',assignee))}</div>`;
+  label('요청자',personSelector('r','요청자',me()))+recipientPicker(page==='person'?person:null);
  show(own?'내 업무 등록':'업무 요청',`<form data-form="new"><div class="formbody">
  ${label('프로젝트',select('p','프로젝트',data.projects,page==='project'?project:pf||0))}<div class="childSlot" hidden></div>
  ${label('업무명',input('title','업무명을 입력하세요','',90))}
  ${people}<div class="reviewSlot" hidden></div>
  ${optionalDeadline()}
  ${label(own?'업무 내용':'요청 내용',area('body','필요한 결과물과 확인해야 할 사항을 적어 주세요.'))}
- ${own?'':`<p class="info">${icon('Info',17)}대리 등록 시 실제 등록자도 기록됩니다. 요청자와 담당자가 다르면 요청자가 검토합니다.</p>`}</div>${bar('요청 등록')}</form>`);
- updateChild(dlg.querySelector('form'));updateReviewer(dlg.querySelector('form'));dlg.querySelector('[name=title]').focus()
+ ${own?'':`<p class="info">${icon('Info',17)}요청자가 다른 담당자의 결과물을 검토합니다. 대리 등록 시 실제 등록자도 기록됩니다.</p>`}</div>${bar('요청 등록')}</form>`);
+ const f=dlg.querySelector('form');
+ updateChild(f);updateReviewer(f);f.elements.title.focus()
 }
+function requestProgress(t){
+ if(!t.requestId)return '';
+ const parts=data.tasks.filter(v=>v.requestId===t.requestId).sort((x,y)=>x.part-y.part);
+ const done=parts.filter(v=>v.s===4).length;
+ return `<section class="requestProgress" aria-label="담당자별 진행 현황">
+ <div class="progressHead"><strong>담당자별 진행 현황</strong><span>${done} / ${parts.length}명 마감</span></div>
+ <div class="progressTrack" aria-hidden="true"><i style="width:${100*done/parts.length}%"></i></div>
+ <div class="progressList">${parts.map(v=>`<button type="button" data-act="detail" data-v="${v.id}" aria-current="${t.id===v.id}" aria-label="${name(v.a)} 업무 상세 · ${states[v.s]}" ${t.id===v.id?'disabled':''}>
+ <span class="progressPerson">${av(v.a)}<span>${name(v.a)}${v.a===me()?' (나)':''}${v.round?`<small>피드백 ${v.round}회</small>`:''}</span></span>
+ <span class="progressDate">${v.s===4?'마감 완료':v.due?short(v.due)+'까지':'기한 미정'}</span>
+ ${badge(v)}${icon(t.id===v.id?'Check':'ChevronRight',15)}</button>`).join('')}</div></section>`
+}
+
 function replaceReviewer(){
  const t=task(opened);
  if(!t||!needsReviewer(t)||!(t.a===me()||isAdmin()))return;
@@ -563,9 +624,10 @@ function detail(id=opened){
  const t=task(id);if(!t)return;opened=t.id;drawer='detail';
  const events=t.events.slice().reverse();
  const count=events.filter(e=>e.what==='예상 마감일 변경').length;
- show(`업무 상세 <small>YU-${t.id}</small>`,`<div class="scroll">
- <div class="labels">${badge(t)}${selfTag(t)}${tag(t)}${active(t)?`<span class="todayTag">${icon('SunMedium',16)}오늘 수행 중</span>`:''}</div>
+ show(`업무 상세 <small>${taskCode(t)}</small>`,`<div class="scroll">
+ <div class="labels">${badge(t)}${batchTag(t)}${selfTag(t)}${tag(t)}${active(t)?`<span class="todayTag">${icon('SunMedium',16)}오늘 수행 중</span>`:''}</div>
  <h2 class="tasktitle">${h(t.title)}</h2>
+ ${requestProgress(t)}
  <div class="steps">${['업무 요청','내용 확인','진행 중','검토 대기','최종 마감'].map((x,i)=>`<div class="${t.s>=i?'passed':''} ${t.s===i?'atstep':''}"><span>${t.s>=i?icon('Check',13):''}</span>${x}</div>`).join('')}</div>
  <div class="requested"><h3>요청 내용</h3><p class="description">${h(t.body)}</p></div>
  <dl><dt>프로젝트</dt><dd>${dot(t.p)}<span>${projectPath(t)}</span>${childIds(t.p).length&&(me()===t.r||me()===t.a||isAdmin())?button('moveChild','하위 메뉴 변경','Pencil','edit'):''}</dd><dt>요청자</dt><dd>${av(t.r)}${name(t.r)}</dd><dt>담당자</dt><dd>${av(t.a)}${name(t.a)}</dd>
@@ -617,7 +679,7 @@ function deployForm(){
  show('업데이트 배포',`<form data-form="publishRelease"><div class="formbody">
  <div class="context">현재 v${h(client.appVersion)} · 마지막 배포 ${data.release?'v'+h(data.release.version):'없음'}</div>
  <p class="hint">관리자만 쓸 수 있고 직원은 읽기만 가능한 W: 공유 폴더에 팀용 ZIP을 원본 이름으로 올려 주세요.</p>
- ${label('공유 드라이브의 ZIP 경로',input('path','W:\\Updates\\YU_Work_Windows_1.1.2.zip','',700))}
+ ${label('공유 드라이브의 ZIP 경로',input('path','W:\\Updates\\YU_Work_Windows_1.2.1.zip','',700))}
  ${label('배포본 SHA-256 검증값',input('sha256','배포 시 함께 받은 검증값 64자리','',64))}
  <p class="hint">배포 안내에서 받은 검증값을 사용하세요. 파일만 바꾸면 새로 배포되지 않습니다. 배포 후에는 더 높은 버전으로만 갱신할 수 있습니다.</p>
  <label class="check"><input type="checkbox" name="confirm" required>팀 전체에 새 버전 팝업과 자동 설치를 승인합니다.</label>
@@ -638,7 +700,8 @@ async function publishRelease(form,values){
 }
 function help(){
  show('사용 안내',`<div class="formbody helptext">
- <h3>업무 요청과 담당자</h3><p>프로젝트를 추가하고 업무를 요청합니다. 동료를 대신해 요청하면 등록자도 함께 기록됩니다. 직원별 업무에서 동료가 맡은 일과 오늘 수행 중인 업무를 볼 수 있습니다.</p>
+ <h3>업무 요청과 담당자</h3><p>‘업무 요청’에서 담당자를 여러 명 선택하면 같은 내용이 각자의 내 업무에 등록됩니다. ‘요청자 제외 전체’를 누르면 요청자를 뺀 사용 중인 직원이 모두 선택됩니다. 대리 요청은 등록자도 기록됩니다.</p>
+ <h3>동시 요청 확인</h3><p>업무 상세의 ‘담당자별 진행 현황’에서 이름을 선택해 해당 직원의 제출물과 이력을 확인하세요. 마감일 변경, 피드백, 최종 마감은 선택한 직원의 업무에만 적용됩니다. 요청자 본인이 맡는 건에는 다른 검토자가 필요합니다.</p>
  <h3>프로젝트 하위 메뉴</h3><p>왼쪽 화살표로 프로젝트를 펼치거나 프로젝트별 업무에서 하위 메뉴를 추가하세요. 개수 제한은 없습니다. 옆 숫자는 미마감 업무 수입니다. 업무 상세에서 기존 업무도 분류할 수 있습니다.</p>
  <h3>메뉴 이동</h3><p>왼쪽 ‘메뉴 이동’을 누르거나 메뉴를 원하는 곳으로 끌어 놓으세요. 위치와 대상 프로젝트를 확인하고 ‘이동 저장’을 누르면 반영됩니다. 프로젝트와 하위 메뉴 순서는 팀 전체에 공유됩니다. 다른 프로젝트로 옮기면 마감된 업무와 이력도 함께 이동합니다. 기본 메뉴 순서는 이 PC의 내 계정에만 저장됩니다.</p>
  <h3>내 업무 등록과 검토</h3><p>직접 수행하는 업무는 ‘내 업무 등록’에서 본인 외의 검토자를 지정합니다. 검토자는 제출 후 검토함에서 피드백을 보내거나 마감합니다. 기존 검토자가 사용 중지되면 담당자나 관리자가 상세에서 다시 지정합니다.</p>
@@ -724,17 +787,25 @@ async function submitOp(op,args,form=null,showItem=true){
   else if(op==='moveMenu'){dlg.close();go('project',packet.result.parent,packet.result.child==null?'all':String(packet.result.child));toast('메뉴를 이동했습니다.');return}
   else if(op==='newProject'){dlg.close();if(packet.result.parent!=null)go('project',packet.result.parent,String(packet.result.child));else go('projects')}
   else if(showItem){if(op==='new'){if(page!=='project')page='all';reset();render()}detail(packet.result.id)}
+  if(op==='new'&&packet.result.ids)return toast(packet.result.ids.length+'명에게 업무를 요청했습니다.');
   toast(op==='newProject'&&args.parent!=null?'하위 메뉴를 추가했습니다.':op==='change'&&args.child!==undefined?'하위 메뉴를 변경했습니다.':op==='change'&&args.reviewer!==undefined?'검토자를 지정했습니다.':op==='new'&&args.reviewer!==undefined?'본인 업무를 등록했습니다.':msgMap[op])
  }catch(e){
   if(form?.isConnected){
     let err=form.querySelector('.error');if(!err){err=document.createElement('p');err.className='error';form.querySelector('.formbody').append(err)}
     err.textContent=e.message;if(op==='submit'&&!args.memo?.trim())form.elements.memo.focus()
   }else toast(e.message)
- }finally{busy=false;if(submit)submit.disabled=false}
+ }finally{busy=false;if(submit){submit.disabled=false;if(op==='new'&&form.isConnected)updateReviewer(form)}}
 }
 dlg.addEventListener('submit',ev=>{
  ev.preventDefault();
  const f=ev.target,op=f.dataset.form,args=Object.fromEntries(new FormData(f));
+ if(op==='new'){
+  const ids=selectedPeople(f);
+  if(!ids.length)return toast('담당자를 한 명 이상 선택하세요.');
+  delete args.recipients;
+  if(ids.length===1)args.a=ids[0];
+  else args.assignees=ids
+ }
  if(op==='moveMenu')return saveMove(f,args);
  if(op==='publishRelease')return publishRelease(f,args);
  if(f.dataset.i!==undefined)args.i=+f.dataset.i;
@@ -750,6 +821,7 @@ document.addEventListener('click',ev=>{
  if(menu&&!['account','alerts'].includes(act)){menu='';pop()}
  if(!data||!b||!allowed(me())||busy)return;
  if((['newStaff','editMember','manageStatus','accessFilter','confirmReset','reset'].includes(act)||act==='nav'&&v==='access')&&!isAdmin())return;
+ if(act==='selectOthers'||act==='clearRecipients')return pickRecipients(b.closest('form'),act==='selectOthers');
  if(act==='accessFilter'){accessFilter=v;renderAccess();return}
  if(act==='editMember')return memberDialog(+v);
  if(act==='manageStatus')return statusDialog(+v);

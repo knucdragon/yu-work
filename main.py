@@ -371,6 +371,25 @@ def self_test():
         actions[0].invoke()
         state=post('state')
         assert state['focus']==1 and state['data']['tasks'][0]['s']==0
+        post('switch',employee=0)
+        post('change',op='member',args=dict(i=-1,personName='Second',email='second@example.org'))
+        batch=post('change',op='new',args=dict(p=0,r=0,assignees=[1,2],title='Team notice',body='Test'))
+        ids=batch['result']['ids']
+        assert len(set(ids))==2
+        post('switch',employee=2)
+        while True:
+            kind,message=app.mail.get(timeout=2)
+            if kind=='popup':
+                break
+        assert message['id']==ids[1] and message['kind']=='request'
+        shell.popup(message)
+        shell.active.withdraw()
+        panel=shell.active.winfo_children()[0]
+        [action]=[b for b in panel.winfo_children() if isinstance(b,tk.Button)]
+        assert action.cget('text')=='세부내용 확인하기'
+        action.invoke()
+        state=post('state')
+        assert state['focus']==ids[1] and all(t['s']==0 for t in state['data']['tasks'] if t['id'] in ids)
         sample=dict(version='9.0.0')
         app.update_prompt=sample
         shell.show_upgrade(app.session,sample)

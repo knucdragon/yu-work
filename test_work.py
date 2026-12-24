@@ -314,6 +314,110 @@ class TestReviewAndProjects(unittest.TestCase):
         with self.assertRaises(Error): self.admin.update('new',dict(self.new,r=2,reviewer=2))
         self.assertEqual(self.admin.data['tasks'],[])
 
+    def test_batch_independent_tasks_and_notifications(self):
+        a,b,c=self.admin,self.reviewer,self.other
+        a.update('newProject',dict(label='Calls',parent=0))
+        seq=a.seq
+        args=dict(p=0,child=0,r=0,assignees=['1','2'],title='Batch',body='Details',due=DATE)
+        result=a.update('new',args)
+        self.assertEqual(a.seq,seq+1)
+        first,second=result['ids']
+        self.assertEqual(first,result['id'])
+        self.assertNotEqual(first,second)
+        self.assertEqual([(v['a'],v['requestId'],v['child']) for v in a.data['tasks']],[(1,first,0),(2,first,0)])
+        self.assertEqual(task(a.data,first)['created'],task(a.data,second)['created'])
+        for i,client,tid in [(1,b,first),(2,c,second)]:
+            client.sync()
+            self.assertEqual(client.data,a.data)
+            self.assertEqual([n['id'] for n in notifications(client.data,i)],[tid])
+            with tempfile.TemporaryDirectory() as p:
+                app=Desktop(Path(p),{})
+                app.start(client)
+                kind,item=app.mail.get(timeout=1)
+                self.assertEqual((kind,item['id'],item['kind']),('popup',tid,'request'))
+                app.notify()
+                self.assertTrue(app.mail.empty())
+        def step(client,tid,op,**changes):
+            client.sync()
+            return client.update(op,dict(id=tid,version=task(client.data,tid)['version'],**changes))
+        with self.assertRaises(Error):step(b,second,'ack')
+        before=copy.deepcopy(task(a.data,first))
+        step(c,second,'ack')
+        step(c,second,'begin',due=DATE,today=True)
+        step(c,second,'change',due=LATER,reason='Changed for one recipient')
+        step(c,second,'submit',memo='Report')
+        a.sync()
+        self.assertEqual([n['id'] for n in notifications(a.data,0)],[second])
+        step(a,second,'feedback',feedback='Revise',due=LATER)
+        self.assertEqual(task(a.data,first),before)
+        self.assertEqual(task(a.data,second)['round'],1)
+        self.assertEqual(notifications(a.data,2)[0]['kind'],'feedback')
+        self.act(b,'ack')
+        self.act(b,'begin',due=DATE)
+        self.act(b,'submit',memo='Finished')
+        self.act(a,'finish')
+        self.assertEqual((task(a.data,first)['s'],task(a.data,second)['s']),(4,0))
+        self.assertEqual(task(a.data,second)['outputs'][0]['memo'],'Report')
+        self.assertEqual(task(a.data,first)['due'],DATE)
+        a.update('new',dict(self.new,a=2))
+        self.assertEqual(task(a.data,2)['a'],2)
+        self.assertEqual(a.update('new',args)['id'],3)
+        self.assertEqual(len({t['id'] for t in a.data['tasks']}),5)
+        replay=self.team.client(OWNER)
+        replay.sync()
+        self.assertEqual(a.data,replay.data)
+
+    def test_batch_validation_is_atomic(self):
+        a=self.admin
+        valid=dict(p=0,r=0,title='Test',body='Body')
+        seq=a.seq
+        for people in [[],[1,1],['1',1],[1,-1],[1,9],[1,False],[1,None],[1,'x'],[1,0],'1,2',None,{}]:
+            with self.assertRaises(Error):
+                a.update('new',dict(valid,assignees=people))
+        for params in [dict(assignees=[1,2],reviewer=1),dict(assignees=[0,1],reviewer=0),
+                       dict(assignees=[1,2],child=9),dict(assignees=[1,2],due='2020-01-01')]:
+            with self.assertRaises(Error):a.update('new',dict(valid,**params))
+        self.assertEqual(a.seq,seq)
+        self.assertEqual(a.data['tasks'],[])
+        a.update('status',dict(i=2,version=1))
+        with self.assertRaises(Error):a.update('new',dict(valid,assignees=[1,2]))
+        self.assertEqual(a.data['tasks'],[])
+        self.assertEqual(a.seq,seq+1)
+
+    def test_batch_includes_requester_and_proxy(self):
+        a,b,c=self.admin,self.reviewer,self.other
+        group=c.update('new',dict(r=1,p=0,assignees=[2,1,0],reviewer=0,title='Mixed',body='All',due=DATE))
+        a.sync()
+        by_person={t['a']:t for t in a.data['tasks']}
+        self.assertEqual(len(by_person),3)
+        self.assertEqual(group['id'],by_person[1]['id'])
+        self.assertEqual(by_person[1]['reviewer'],0)
+        self.assertTrue(all(v['r']==1 and v['events'][0]['who']==2 for v in by_person.values()))
+        self.assertNotIn('reviewer',by_person[0])
+        self.assertEqual(len(notifications(a.data,1)),0)
+        self.assertEqual(notifications(a.data,0)[0]['id'],by_person[0]['id'])
+        self.assertEqual(notifications(a.data,2)[0]['id'],by_person[2]['id'])
+        self.act(b,'ack')
+        self.act(b,'begin',due=DATE)
+        self.act(b,'submit',memo='Self report')
+        with self.assertRaises(Error):self.act(b,'finish')
+        self.act(a,'finish')
+        c.sync()
+        self.assertEqual(c.data,a.data)
+        self.assertEqual([v['s'] for v in a.data['tasks']],[4,0,0])
+
+    def test_batch_practice_save_and_reload(self):
+        with tempfile.TemporaryDirectory() as p:
+            demo=Practice(Path(p))
+            for i in range(1,10):
+                demo.update('member',dict(i=-1,personName=f'Person {i}',email=f'member{i}@example.org'))
+            ids=demo.update('new',dict(p=0,r=0,assignees=list(range(1,10)),title='Many',body='Body'))['ids']
+            self.assertEqual(len(set(ids)),9)
+            again=Practice(Path(p))
+            self.assertEqual(demo.data,again.data)
+            again.update('new',dict(p=0,r=0,a=1,title='Next',body='Body'))
+            self.assertEqual(again.data['tasks'][0]['id'],2)
+
     def test_review_lifecycle_and_replay(self):
         a,b=self.admin,self.reviewer
         a.update('new',dict(self.new,reviewer='1'))

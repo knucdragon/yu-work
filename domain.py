@@ -243,6 +243,57 @@ def move_menu(d,a,actor,at):
     return dict(parent=dst,child=None if child is None else item,affected=count)
 
 
+def create_requests(d, actor, a, at, replay):
+    """Commit one request event with independent tasks for every recipient."""
+    p,r=number(a.get('p')),number(a.get('r'))
+    check(0<=p<len(d['projects']),'프로젝트를 확인해 주세요.')
+    raw=a.get('assignees',[a.get('a')] if 'a' in a else [])
+    check(isinstance(raw,list) and raw,'담당자를 한 명 이상 선택하세요.')
+    people=[number(i) for i in raw]
+    check(len(set(people))==len(people),'같은 담당자를 두 번 지정할 수 없습니다.')
+    check(active_member(d,r) and all(active_member(d,i) for i in people),
+          '사용이 중지된 직원이 있습니다. 요청자와 담당자를 다시 확인하세요.')
+    title,body=text(a.get('title'),90),text(a.get('body'))
+    branch=child_index(d,p,a.get('child'))
+    review=None
+    if r in people:
+        # Only replay historical single-person tasks that predate mandatory review.
+        if not (replay and 'assignees' not in a and 'reviewer' not in a):
+            review=selected_reviewer(d,a.get('reviewer'),r)
+        people.remove(r)
+        people.insert(0,r)
+    else:
+        check(a.get('reviewer') in (None,''),'요청 업무는 요청자가 검토합니다.')
+    # Legacy clients allocate exactly one positive ID for every 'new' event.
+    # Additional tasks use a separate ID space so future IDs never drift.
+    extra=d.get('extraAssignments',0)
+    request_id=len(d['tasks'])-extra+1
+    batch=[]
+    proxy='' if actor==r else ' · 요청자 '+d['people'][r]+' 대리 등록'
+    for index,person in enumerate(people):
+        tid=request_id if index==0 else -(extra+index)
+        t=dict(id=tid,title=title,body=body,p=p,child=branch,r=r,a=person,s=0,
+               due='',today='',feedback='',round=0,created=at,events=[],outputs=[],version=1)
+        if len(people)>1:
+            t.update(requestId=request_id,part=index+1,recipientCount=len(people))
+        if r==person:
+            t['reviewer']=review
+        what='업무 요청'
+        detail=d['people'][person]+' 담당'
+        if r==person and review is not None:
+            what='본인 업무 등록'
+            detail+=' · '+d['people'][review]+' 검토'
+        t['events'].append(dict(at=at,who=actor,what=what,detail=detail+proxy))
+        due(t,a.get('due',''),at,actor,'요청자',who=r)
+        batch.append(t)
+    result={'id':request_id}
+    if len(batch)>1:
+        d['extraAssignments']=extra+len(batch)-1
+        result['ids']=[t['id'] for t in batch]
+    d['tasks'][:0]=batch
+    return result
+
+
 def transition(original, address, op, a, at, *, replay=False):
     """Copy first so failed validation never leaves a partial update."""
     check(isinstance(a,dict) and op in OPS)
@@ -287,27 +338,9 @@ def transition(original, address, op, a, at, *, replay=False):
         d['projects'].append(label)
         return d, result
     if op == 'new':
-        p, r, person = (number(a.get(k)) for k in ('p','r','a'))
-        check(0 <= p < len(d['projects']), '프로젝트를 확인해 주세요.')
-        check(all(0 <= i < len(d['members']) and d['members'][i]['enabled'] for i in (person,r)),
-              '사용 중인 직원을 선택하세요.')
-        title = text(a.get('title'),90)
-        body = text(a.get('body'))
-        t = dict(id=1+len(d['tasks']),title=title,body=body,p=p,r=r,a=person,s=0,
-                 due='',today='',feedback='',round=0,created=at,events=[],outputs=[],version=0)
-        t['child']=child_index(d,p,a.get('child'))
-        if r==person:
-            if replay and 'reviewer' not in a:
-                # Preserve prior task IDs on replay. Open, unassigned work needs a reviewer.
-                t['reviewer']=None
-            else:
-                t['reviewer']=selected_reviewer(d,a.get('reviewer'),person)
-        else:
-            check(a.get('reviewer') in (None,''),'요청 업무는 요청자가 검토합니다.')
-        d['tasks'].insert(0,t)
-    else:
-        t = task(d,number(a.get('id')))
-        check(t['version'] == a.get('version'), '다른 사용자가 업무를 변경했습니다. 상세 화면을 다시 열어 주세요.')
+        return d,create_requests(d,actor,a,at,replay)
+    t = task(d,number(a.get('id')))
+    check(t['version'] == a.get('version'), '다른 사용자가 업무를 변경했습니다. 상세 화면을 다시 열어 주세요.')
     t['version'] += 1
     result['id'] = t['id']
     s, assignee, requester = t['s'], actor == t['a'], actor == t['r']
@@ -318,14 +351,7 @@ def transition(original, address, op, a, at, *, replay=False):
     may_review=(actor==reviewer and not assignee) or (historical and assignee)
     def log(what, detail=''):
         t['events'].append(dict(at=at,who=actor,what=what,detail=detail))
-    if op == 'new':
-        proxy = '' if requester else ' · 요청자 '+d['people'][t['r']]+' 대리 등록'
-        if personal and reviewer is not None:
-            log('본인 업무 등록', d['people'][t['a']]+' 담당 · '+d['people'][reviewer]+' 검토'+proxy)
-        else:
-            log('업무 요청', d['people'][t['a']]+' 담당'+proxy)
-        due(t,a.get('due',''),at,actor,'요청자',who=t['r'])
-    elif op == 'ack':
+    if op == 'ack':
         check(assignee and s == 0)
         t['s'] = 1
         log('내용 확인 완료')

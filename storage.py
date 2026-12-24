@@ -250,14 +250,17 @@ class Firebase:
     def update(self,op,args):
         self.sync()
         if op=='new':
-            check(isinstance(args,dict) and 'branchIndex' not in args)
+            check(isinstance(args,dict) and 'branchIndex' not in args and 'selfAssigned' not in args)
         prospective,out=transition(self.data,self.account,op,args,now())
         access=prospective['members'][out['member']] if 'member' in out else None
         packet=args
+        if op=='new' and 'assignees' in args:
+            # Previous readers still see one normal task, even if it is a self-task.
+            packet=dict(args,a=prospective['tasks'][0]['a'])
         if op=='new' and prospective['tasks'][0].get('reviewer') is not None:
             # Older clients route review using r. New clients restore the actual requester.
             reviewer=prospective['tasks'][0]['reviewer']
-            packet=dict(args,r=reviewer,reviewer=reviewer,selfAssigned=True)
+            packet=dict(packet,r=reviewer,reviewer=reviewer,selfAssigned=True)
         if op=='newProject' and 'parent' in args:
             # Keep top-level project indexes stable in pre-1.1 readers.
             op='change'
