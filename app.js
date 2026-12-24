@@ -15,17 +15,108 @@ let page='all',person=0,project=0,group='all',q='',mode='list',sort='default',pf
 
 const nativeOn=()=>!!client.popup;
 const face=(code,cls='')=>`<span class="tossface ${cls}" aria-hidden="true">${code}</span>`;
-const alertSettingsBtn=()=>`<button class="pcIndicator ${nativeOn()?'enabled':''}" data-act="preferences" aria-label="PC 알림 설정" title="PC 알림 설정">${icon('Monitor',17)}<span>PC 알림</span><b>${nativeOn()?'켜짐':'설정'}</b></button>`;
-
-function settings(){
- show('PC 알림 설정',`<div class="formbody prefs">
- <div class="prefHero">${face('🔔')}<div><strong>업무 요청과 피드백</strong><small>${name(me())} 님 · Windows</small></div><span class="prefStatus ${nativeOn()?'ok':''}">${nativeOn()?'켜짐':'꺼짐'}</span></div>
- <p>업무 창을 닫아도 작업 표시줄에 ${h(client.appName)} 아이콘이 있으면 알림이 도착합니다. 알림의 ‘세부내용 확인하기’는 업무 상세만 엽니다.</p>
- ${button('popup',nativeOn()?'PC 알림 끄기':'PC 알림 켜기',nativeOn()?'BellOff':'BellRing','btn '+(nativeOn()?'':'primary'))}
- ${client.mode==='team'?`<div class="notifInfo"><b>Windows 로그인 시 자동 시작 · ${client.startup?'켜짐':'꺼짐'}</b><p>로그인 유지가 설정된 개인 PC에서만 권장합니다. 현재 로그인 유지가 ${client.keep?'켜져':'꺼져'} 있습니다.</p></div>
- ${button('startup',client.startup?'자동 시작 해제':'자동 시작 설정','Monitor','btn')}`:'<p class="hint">연습 모드에서는 이 PC에서만 알림을 확인할 수 있습니다.</p>'}
- </div><footer>${button('preview','알림 미리보기','BellRing','btn') }${button('close','확인','','btn primary')}</footer>`)
+const nickname=i=>data.members[i]?.nickname||'';
+const personLabel=i=>nickname(i)&&nickname(i)!==data.people[i]?nickname(i)+' ('+data.people[i]+')':data.people[i];
+const tablePerson=i=>nickname(i)&&nickname(i)!==data.people[i]?`<span class="aliasPair" title="${name(i)}"><span>${h(nickname(i))}</span><small>${h(data.people[i])}</small></span>`:name(i);
+const profileImage=photo=>`<img alt="" src="data:image/png;base64,${h(photo)}">`;
+const initial=(i,nick=nickname(i))=>h(Array.from(nick||data.people[i]||'?')[0]);
+const av=i=>`<span aria-hidden="true" class="avatar a${i%6}">${data.members[i]?.photo?profileImage(data.members[i].photo):initial(i)}</span>`;
+Object.assign(icons,{
+ Power:'<path d="M12 2v9M6.2 5.9a9 9 0 1 0 11.6 0"/>',
+ Popup:'<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 9h20M6 14h6M6 17h9"/>',
+ Mail:'<rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 8 6a1.7 1.7 0 0 0 2 0l8-6"/>'
+});
+function statusIcon(key,label,ic,on){
+ const state=on?'켜짐':'꺼짐',hint=label+' '+state+' · 설정 열기';
+ return `<button class="pcIndicator ${on?'enabled':'disabled'}" type="button" data-act="preferences" data-v="${key}" aria-label="${hint}" title="${hint}">${icon(ic,18)}<span>${label}</span><b>${state}</b></button>`
 }
+const alertSettingsBtn=()=> (client.mode==='team'?statusIcon('startup','자동 시작','Power',client.startup):'')+statusIcon('popup','팝업 알림','Popup',nativeOn());
+// Keep the inbox independent from read receipts and the PC popup preference.
+const incomingTasks=()=>data.tasks.filter(t=>t.a===me()&&t.s===0&&(t.r!==me()||t.round>0))
+ .sort((a,b)=>b.events.at(-1).at.localeCompare(a.events.at(-1).at));
+function mailbox(){
+ const count=incomingTasks().length,title=`받은 업무 · 확인 대기 ${count}건`;
+ return `<button class="mailbox" type="button" data-act="mailbox" aria-controls="popover" aria-expanded="false" title="${title}" aria-label="${title}">${icon('Mail',22)}${count?`<b>${count>99?'99+':count}</b>`:''}</button>`
+}
+function inboxPanel(){
+ const list=incomingTasks();
+ return `<div class="pop alerts inboxPanel"><h3>받은 업무 <span>확인 대기 ${list.length}건</span></h3>
+ ${list.map(t=>`<button type="button" data-act="detail" data-v="${t.id}"><div>
+ <small>${t.round?'피드백 '+t.round+'회':'새 요청'} · ${name(t.round?t.events.findLast(e=>e.what.endsWith('재요청'))?.who??reviewer(t):t.r)}</small>
+ <strong>${h(t.title)}</strong><p>${projectPath(t)} · 마감 ${fmt(t.due)}</p></div>${icon('ChevronRight',16)}</button>`).join('')||'<p>확인을 기다리는 업무가 없습니다.</p>'}
+ ${list.length?'<p class="inboxGuide">업무 상세에서 ‘내용 확인 완료’를 누르면 이 목록에서 사라집니다.</p>':''}</div>`
+}
+function versionNotice(){
+ return client.newVersion?`<button type="button" class="versionNotice" data-act="updates">${icon('Download',19)}<div><strong>새 버전 v${h(client.newVersion)}이 있습니다</strong><small>현재 v${h(client.appVersion)} · 업데이트 보기</small></div></button>`:''
+}
+function prefSwitch(act,label,desc,ic,on,disabled=false){
+ return `<div class="settingRow">${icon(ic,20)}<div><strong>${label}</strong><small>${desc}</small></div>
+ <button type="button" role="switch" aria-checked="${!!on}" aria-label="${label}" class="settingSwitch" data-act="${act}" ${disabled?'disabled':''}><span>${on?'켜짐':'꺼짐'}</span><i></i></button></div>`
+}
+function settings(focus=''){
+ const team=client.mode==='team';
+ show('설정',`<div class="formbody prefs settingsBody">
+ <button class="myProfile" data-act="editProfile">${av(me())}<div><strong>${name(me())}</strong><small>닉네임 및 프로필 사진 편집</small></div>${icon('ChevronRight',19)}</button>
+ <section><h3>시작 및 알림</h3>
+ ${team?prefSwitch('startup','Windows 로그인 시 자동 시작',client.keep?'창을 열지 않고 백그라운드에서 실행합니다.':'다음 로그인 시 ‘이 PC에서 로그인 유지’를 선택해 주세요.','Power',client.startup,!client.keep&&!client.startup):''}
+ ${prefSwitch('popup','업무 팝업 알림','새 요청, 피드백, 검토 요청을 이 PC에 표시합니다.','Popup',nativeOn())}
+ <div class="prefDetail"><p>팝업을 꺼도 상단 편지에서 미확인 업무를 볼 수 있습니다.</p>${button('preview','팝업 미리보기','Eye','btn')}</div></section>
+ <section><h3>업데이트</h3>
+ ${team?versionNotice():''}
+ <div class="settingRow">${icon('RefreshCcw',19)}<div><strong>현재 버전 v${h(client.appVersion)}</strong><small>${team?'새 버전은 업무 팝업 설정과 별도로 알려 드립니다.':'연습 모드에서는 팀 업데이트를 받지 않습니다.'}</small></div>
+ ${team&&!client.newVersion?button('updates','업데이트 확인','','btn'):''}</div></section>
+ </div><footer>${button('close','닫기','','btn primary')}</footer>`);
+ if(focus==='popup'||focus==='startup')dlg.querySelector('[data-act="'+focus+'"]')?.focus()
+}
+function profileDialog(){
+ const i=me(),m=data.members[i];
+ show('내 프로필 편집',`<form data-form="profile" method="post"><div class="formbody profileBody">
+ <div class="photoRow"><div class="photoPreview">${av(i)}</div>
+ <div><strong>${h(data.people[i])}</strong><div class="photoActions"><input type="file" hidden accept="image/jpeg,image/png,image/webp">
+ ${button('pickPhoto','사진 선택','UploadCloud','btn')}${button('removePhoto','사진 삭제','','btn')}</div></div></div>
+ <p class="photoHelp">JPG, PNG, WebP · 최대 10MB · 사진 중앙을 정사각형으로 자릅니다.</p>
+ ${label('닉네임',input('nickname','비워 두면 등록된 이름을 사용합니다',nickname(i),12,false))}
+ <small>최대 12자까지 입력할 수 있습니다. 업무에는 등록된 이름이 함께 표시됩니다.</small>
+ ${client.mode==='team'?'<p class="profileNote">닉네임과 축소 사진은 팀원에게 공개됩니다. 변경하거나 삭제해도 이전 값은 팀 변경 기록에 남습니다. 사진 원본은 전송하지 않습니다.</p>':''}
+ <p class="error" role="alert"></p></div>
+ <footer>${button('preferences','취소','','btn')}<button type="submit" class="btn primary">저장</button></footer></form>`);
+ const f=dlg.querySelector('form'),file=f.querySelector('[type=file]'),field=f.elements.nickname,save=f.querySelector('[type=submit]'),preview=f.querySelector('.photoPreview .avatar'),remove=f.querySelector('[data-act=removePhoto]'),error=f.querySelector('.error');
+ let change,seq=0;
+ f.dataset.profileVersion=String(m.profileVersion||0);
+ function refresh(){
+  const has=change===undefined?!!m.photo:!!change;
+  remove.disabled=!has;
+  if(!has)preview.innerHTML=initial(i,field.value.trim());
+  save.disabled=change===undefined&&field.value.trim()===(m.nickname||'')
+ }
+ field.oninput=()=>{error.textContent='';refresh()};
+ f.querySelector('[data-act=pickPhoto]').onclick=()=>file.click();
+ remove.onclick=()=>{seq++;field.readOnly=false;error.textContent='';change=m.photo?'':undefined;refresh()};
+ file.onchange=async()=>{
+  const source=file.files[0];file.value='';if(!source)return;
+  const turn=++seq;
+  error.textContent='';save.disabled=true;field.readOnly=true;
+  let bitmap;
+  try{
+   if(source.size>10*1024*1024||!['image/jpeg','image/png','image/webp'].includes(source.type))throw Error();
+   const signature=new Uint8Array(await source.slice(0,12).arrayBuffer());
+   if(!(signature[0]===255&&signature[1]===216||signature[0]===137&&signature[1]===80||String.fromCharCode(...signature).match(/^RIFF....WEBP/s)))throw Error();
+   bitmap=await createImageBitmap(source,{imageOrientation:'from-image'});
+   if(!f.isConnected||turn!==seq)return;
+   const side=Math.min(bitmap.width,bitmap.height),canvas=document.createElement('canvas');
+   canvas.width=canvas.height=72;
+   const ctx=canvas.getContext('2d');ctx.imageSmoothingQuality='high';ctx.fillStyle='white';ctx.fillRect(0,0,72,72);
+   ctx.drawImage(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side,0,0,72,72);
+   const pixels=ctx.getImageData(0,0,72,72).data;
+   let rgb='';for(let p=0;p<pixels.length;p+=4)rgb+=String.fromCharCode(pixels[p],pixels[p+1],pixels[p+2]);
+   change=btoa(rgb);preview.replaceChildren(canvas)
+  }catch{if(turn===seq)error.textContent='사진을 읽지 못했습니다. 10MB 이하의 JPG, PNG, WebP 파일을 선택하세요.'}
+  finally{bitmap?.close();if(turn===seq){field.readOnly=false;refresh()}}
+ };
+ f.profileArgs=()=>({nickname:field.value.trim(),profileVersion:+f.dataset.profileVersion,...(change===undefined?{}:{photo:change})});
+ refresh()
+}
+
 
 
 let incomingTimer,openAfterClose=null;
@@ -40,16 +131,15 @@ function goIncoming(id){
 dlg.addEventListener('close',()=>{if(openAfterClose!==null){const next=openAfterClose;openAfterClose=null;goIncoming(next)}});
 
 
-const me=()=>viewer, name=i=>h(data.people[i]), proj=i=>h(data.projects[i]), task=id=>data?.tasks.find(t=>t.id===+id);
+const me=()=>viewer, name=i=>h(personLabel(i)), proj=i=>h(data.projects[i]), task=id=>data?.tasks.find(t=>t.id===+id);
 let timer;function toast(msg){clearTimeout(timer);const n=$('#notice');n.textContent=msg;if(n.showPopover){n.popover='manual';n.showPopover()}n.classList.add('show');timer=setTimeout(()=>{n.classList.remove('show');if(n.hidePopover)n.hidePopover()},2300)}
 const active=t=>t.s===2&&t.today===day(),late=t=>t.s<3&&t.due&&delta(t.due)<0;
 const applies=(t,g)=>g==='all'||g==='today'&&active(t)||g==='late'&&late(t)||g==='pending'&&t.s<2||g==='doing'&&t.s===2||g==='review'&&t.s===3;
-const av=i=>`<span aria-hidden="true" class="avatar a${i%6}">${h(Array.from(data.people[i])[0])}</span>`;
 const badge=t=>`<span class="badge s${t.s}"><i></i>${states[t.s]}</span>`;
 const tag=t=>t.round?`<span class="tag">${icon('MessageSquareText',13)}피드백 ${t.round}회</span>`:'';
 const dot=p=>`<span class="dot" style="--dot:${palette[p%6]}"></span>`;
 const opt=(v,label,sel)=>`<option value="${h(v)}" ${String(v)===String(sel)?'selected':''}>${h(label)}</option>`;
-const options=(ar,sel)=>(ar===data.projects?projectIds():ar.map((_,i)=>i)).map(i=>opt(i,ar[i],sel)).join('');
+const options=(ar,sel)=>(ar===data.projects?projectIds():ar.map((_,i)=>i)).map(i=>opt(i,ar===data.people?personLabel(i):ar[i],sel)).join('');
 const select=(field,label,choices,sel,all=false)=>`<div class="select"><select name="${field}" aria-label="${label}">${all?opt('',label,sel):''}${options(choices,sel)}</select>${icon('ChevronDown',15)}</div>`;
 const button=(act,label,ic='',cls='',value='')=>`<button type="button" class="${cls}" data-act="${act}" data-v="${h(value)}" title="${h(label)}" aria-label="${h(label)}">${ic?icon(ic,cls.includes('big')?21:18):''}${cls.includes('icononly')?'':`<span>${h(label)}</span>`}</button>`;
 const nav=(id,ic,count)=>`<button class="nav ${page===id?'current':''}" ${dragKey((navDefaults.work.includes(id)?'work/':'groups/')+id)} data-act="nav" data-v="${id}" >${icon(ic,20)}${pages[id]}${count?`<em>${count}</em>`:''}</button>`;
@@ -274,10 +364,10 @@ function shell(){
  <div class="navset"><h4>업무 모아보기</h4>${menuButtons('groups')}</div>
  <div class="navset projects"><h4>프로젝트 <div class="treeActions">${button('moveOptions','메뉴 이동','ArrowUpDown','sortMenus')}${button('newProject','프로젝트 추가','Plus','icononly')}</div></h4>
  ${projectIds().map(i=>projectNav(i)).join('')}</div></div>
- <div class="sideFoot">${accessMenu()}${button('help','사용 안내','CircleHelp','help')}<div class="demo"><i></i>${client.mode==='team'?'팀 동기화 · Firebase':'연습용 · 이 PC에만 저장'}</div></div></aside>
+ <div class="sideFoot">${accessMenu()}<div class="footActions">${button('preferences','설정','SlidersHorizontal','help')}${button('help','사용 안내','CircleHelp','help')}</div><div class="demo"><i></i>${client.mode==='team'?'팀 동기화 · Firebase':'연습용 · 이 PC에만 저장'}</div></div></aside>
  <div class="body"><header>${button('side','메뉴','Menu','icononly hamburger')}<label class="search">${icon('Search',20)}<input id="search" type="search" placeholder="${page==='access'?'이름 또는 이메일 검색':'업무명, 프로젝트, 직원 검색'}" aria-label="${page==='access'?'직원 검색':'업무 검색'}" value="${h(q)}"><kbd>/</kbd></label>
- <div class="tools">${alertSettingsBtn()}<button class="bell" data-act="alerts" aria-expanded="false" aria-controls="popover" aria-label="알림">${icon('Bell',21)}${alerts().some(e=>e.at>(data.seen[me()]||''))?'<i></i>':''}</button><span class="divider"></span>
- <button class="accountTrigger" data-act="account" aria-expanded="false" aria-controls="popover" aria-label="내 계정">${av(me())}<strong>${name(me())}</strong>${isAdmin()?adminPill():''}${icon('ChevronDown',16)}</button></div><div id="popover"></div></header>
+ <div class="tools">${alertSettingsBtn()}${mailbox()}<button class="bell" data-act="alerts" aria-expanded="false" aria-controls="popover" aria-label="알림">${icon('Bell',21)}${client.newVersion||alerts().some(e=>e.at>(data.seen[me()]||''))?'<i></i>':''}</button><span class="divider"></span>
+ <button class="accountTrigger" data-act="account" aria-expanded="false" aria-controls="popover" aria-label="내 계정">${av(me())}<strong>${h(nickname(me())||data.people[me()])}</strong>${isAdmin()?adminPill():''}${icon('ChevronDown',16)}</button></div><div id="popover"></div></header>
  <main id="main"></main></div></div>`;
 }
 function reset(){pf=af=sf=q='';group='all';sort='default';menu='';mobile=false;}
@@ -287,20 +377,23 @@ function pop(){
  let el=$('#popover');if(!el)return;
  for(const item of document.querySelectorAll('header [aria-controls="popover"]'))item.setAttribute('aria-expanded',String(item.dataset.act===menu));
  if(!menu){el.innerHTML='';return}
+ if(menu==='mailbox'){el.innerHTML=inboxPanel();return}
  el.innerHTML=`<div class="pop ${menu==='account'?'accountMenu':'alerts'}">${menu==='account'?`<div class="accountInfo"><h3>${name(me())} · ${isAdmin()?'관리자':'직원'}</h3><p>${h(data.members[me()].email)}</p></div>
+ ${button('editProfile','내 프로필 편집','UserRound','linebtn')}
+ ${button('preferences','설정','SlidersHorizontal','linebtn')}
  ${client.mode==='practice'?`<h3>연습용 계정 전환</h3>${data.people.map((v,i)=>!allowed(i)?'':`<button data-act="switch" data-v="${i}">${av(i)}<span>${h(v)}</span>${i===me()?icon('Check'):''}</button>`).join('')}`:''}
  ${isAdmin()?button('nav','사용 권한 관리','UserRoundCog','linebtn','access'):''}
  ${client.mode==='team'?button('recovery','비밀번호 완전 초기화','RotateCcw','linebtn'):''}
  ${client.mode==='team'?button('updates',client.newVersion?'새 버전 v'+client.newVersion+' 확인':'업데이트 확인','RefreshCcw','linebtn'):''}
  ${client.mode==='team'&&isAdmin()?button('deploy','업데이트 배포','UploadCloud','linebtn'):''}
  ${button('logout',client.mode==='team'?'로그아웃':'연습 종료','UserRound','linebtn')}
- ${button('quit','프로그램 종료','X','linebtn')}`:`<h3>최근 알림</h3><button class="prefsLink" data-act="preferences">${icon("Monitor",17)}PC 알림 설정</button>${alerts().map(a=>`<button data-act="detail" data-v="${a.id}"><div><strong>${name(a.who)} · ${h(a.what)}</strong><p>${h(a.title)}</p><small>${short(a.at)} ${a.at.slice(11,16)}</small></div></button>`).join('')||'<p>새로운 알림이 없습니다.</p>'}`}</div>`
+ ${button('quit','프로그램 종료','X','linebtn')}`:`<h3>최근 알림</h3>${versionNotice()}<button class="prefsLink" data-act="preferences">${icon("SlidersHorizontal",17)}시작 및 알림 설정</button>${alerts().map(a=>`<button data-act="detail" data-v="${a.id}"><div><strong>${name(a.who)} · ${h(a.what)}</strong><p>${h(a.title)}</p><small>${short(a.at)} ${a.at.slice(11,16)}</small></div></button>`).join('')||'<p>최근 업무 알림이 없습니다.</p>'}`}</div>`
 }
 function base(){
  return data.tasks.filter(t=>page==='today'?active(t):page==='mine'?t.a===me():page==='sent'?t.r===me():page==='review'?forReview(t):page==='person'?t.a===person:page==='project'?t.p===project&&belongs(t,childFilter):true)
 }
 function matching(t){
- return (pf===''||+pf===t.p)&&(af===''||+af===t.a)&&(sf===''||+sf===t.s)&&(!q||[t.title,t.body,data.projects[t.p],childrenAt(t.p)[t.child],data.people[t.r],data.people[t.a],data.people[reviewer(t)],t.feedback,taskCode(t)].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
+ return (pf===''||+pf===t.p)&&(af===''||+af===t.a)&&(sf===''||+sf===t.s)&&(!q||[t.title,t.body,data.projects[t.p],childrenAt(t.p)[t.child],personLabel(t.r),personLabel(t.a),personLabel(reviewer(t)),t.feedback,taskCode(t)].join(' ').toLowerCase().includes(q.trim().toLowerCase()))
 }
 function list(){
  const out=base().filter(t=>applies(t,group)&&matching(t));
@@ -322,7 +415,7 @@ function sun(t){
  return `<button type="button" data-act="today" data-v="${t.id}" class="sun ${active(t)?'on':''}" title="${active(t)?'오늘 수행 중':'오늘 업무로 표시'}" aria-label="${active(t)?'오늘 업무에서 제외':'오늘 업무로 지정'}" aria-pressed="${active(t)}">${icon('SunMedium',22)}</button>`
 }
 function row(t){
- return `<tr tabindex="0" data-act="detail" data-v="${t.id}"><td class="subject"><div class="titlecell"><b>${h(t.title)}</b>${batchTag(t)}${selfTag(t)}${tag(t)}</div><div class="sub">${dot(t.p)}<span>${projectPath(t)}</span></div></td><td class="who"><button data-act="person" data-v="${t.a}">${av(t.a)}<span>${name(t.a)}</span></button></td><td class="requester">${name(t.r)}${personal(t)?`<small>검토 · ${allowed(reviewer(t))?name(reviewer(t)):t.s===4?'기존 업무':'지정 필요'}</small>`:''}</td><td>${badge(t)}</td><td class="due">${dateCell(t)}</td><td class="suncol">${t.s===2?sun(t):'<span class="muted">–</span>'}</td><td class="chev">${icon('ChevronRight',17)}</td></tr>`
+ return `<tr tabindex="0" data-act="detail" data-v="${t.id}"><td class="subject"><div class="titlecell"><b>${h(t.title)}</b>${batchTag(t)}${selfTag(t)}${tag(t)}</div><div class="sub">${dot(t.p)}<span>${projectPath(t)}</span></div></td><td class="who"><button data-act="person" data-v="${t.a}">${av(t.a)}<span>${tablePerson(t.a)}</span></button></td><td class="requester">${tablePerson(t.r)}${personal(t)?`<small>검토 · ${allowed(reviewer(t))?name(reviewer(t)):t.s===4?'기존 업무':'지정 필요'}</small>`:''}</td><td>${badge(t)}</td><td class="due">${dateCell(t)}</td><td class="suncol">${t.s===2?sun(t):'<span class="muted">–</span>'}</td><td class="chev">${icon('ChevronRight',17)}</td></tr>`
 }
 function board(ts){
  return `<div class="board">${states.map((st,s)=>`<section>${badge({s})} <b>${ts.filter(t=>t.s===s).length}</b>${ts.filter(t=>t.s===s).map(t=>`<button class="card" data-act="detail" data-v="${t.id}"><span class="sub">${dot(t.p)}<span>${projectPath(t)}</span></span><b>${h(t.title)}</b>${batchTag(t)}${selfTag(t)}${tag(t)}<div>${av(t.a)}${name(t.a)}${active(t)?icon('SunMedium',16):''}${dateCell(t)}</div></button>`).join('')}</section>`).join('')}</div>`
@@ -332,7 +425,7 @@ function taskArea(ts){
  return mode==='list'?`<table><thead><tr><th>업무명 / 프로젝트</th><th>담당자</th><th class="requester">요청자</th><th>진행 상태</th><th class="due"><button data-act="dueSort">예상 마감일 ${icon('ArrowUpDown',14)}</button></th><th class="suncol">오늘</th><th class="chev"></th></tr></thead><tbody>${ts.map(row).join('')}</tbody></table>`:board(ts)
 }
 function grouped(ts,staff){
- return `<div class="groups">${(staff?data.people.map((_,i)=>i):projectIds()).map(i=>{const label=(staff?data.people:data.projects)[i];
+ return `<div class="groups">${(staff?data.people.map((_,i)=>i):projectIds()).map(i=>{const label=staff?personLabel(i):data.projects[i];
  const all=ts.filter(t=>staff?t.a===i:t.p===i),tasks=all.filter(t=>t.s!==4).sort((a,b)=>Number(active(b))-Number(active(a))||Number(b.s===2)-Number(a.s===2)||delta(a.due)-delta(b.due));
  if(!all.length&&q)return '';
  return `<article><button class="gtitle" data-act="${staff?'person':'project'}" data-v="${i}">${staff?av(i):dot(i)}<strong>${h(label)}</strong>${staff&&!allowed(i)?'<small>사용 중지</small>':staff&&i===me()?'<small>나</small>':''}${icon('ChevronRight')}</button>
@@ -396,7 +489,7 @@ function accessMenu(){
  return isAdmin()?`<button type="button" data-act="nav" data-v="access" class="nav manageLink ${page==='access'?'current':''}">${icon('UserRoundCog',20)}사용 권한 관리</button>`:''
 }
 function personSelector(field,title,id){
- const choices=data.people.map((n,i)=>allowed(i)?opt(i,n,id):'').join('');
+ const choices=data.people.map((n,i)=>allowed(i)?opt(i,personLabel(i),id):'').join('');
  return `<div class="select"><select name="${field}" aria-label="${title}" required>${choices}</select>${icon('ChevronDown',15)}</div>`;
 }
 function actorName(i){return name(i)+(i===ownerIndex?' (관리자)':'')}
@@ -407,7 +500,7 @@ function renderAccess(){
  const rows=data.people.map((n,i)=>{
    const member=data.members[i],active=allowed(i),owner=i===ownerIndex;
    if(accessFilter==='enabled'&&!active||accessFilter==='off'&&active)return '';
-   if(q.trim()&&!(n+' '+member.email).toLowerCase().includes(q.trim().toLowerCase()))return '';
+   if(q.trim()&&!(personLabel(i)+' '+member.email).toLowerCase().includes(q.trim().toLowerCase()))return '';
    const actions=owner?`<span class="protected">${icon('LockKeyhole',15)}본인 계정</span>`:
      `${button('editMember','수정','Pencil','edit',i)}${button('manageStatus',active?'사용 중지':'사용 재개','',active?'btn suspend small':'btn resume small',i)}`;
    return `<div class="memberRow"><div class="memberMain">${av(i)}<div><b>${h(n)}</b><small>${h(member.email)||(owner?'관리자':'직원')}</small></div></div>
@@ -448,7 +541,7 @@ function statusDialog(i){
  </div>${bar(title+' 확인')}</form>`)
 }
 function reviewerInput(id){
- const eligible=data.people.map((n,i)=>allowed(i)&&i!==id?opt(i,n,''):'').join('');
+ const eligible=data.people.map((n,i)=>allowed(i)&&i!==id?opt(i,personLabel(i),''):'').join('');
  const prompt=eligible?'검토자를 선택하세요':'선택 가능한 직원이 없습니다';
  return label('검토자 <span class="reqMark">(필수)</span>',`<div class="select"><select name="reviewer" aria-label="검토자" required><option value="" selected disabled>${prompt}</option>${eligible}</select>${icon('ChevronDown',15)}</div>`)
   +`<p class="reviewerHint">${eligible?'선택한 직원에게 결과물을 제출합니다. 해당 직원만 피드백과 최종 마감을 처리할 수 있습니다.':isAdmin()?'사용 권한 관리에서 다른 직원을 추가하거나 사용을 재개해 주세요.':'관리자에게 다른 직원의 사용 권한 등록을 요청하세요.'}</p>`
@@ -679,7 +772,7 @@ function deployForm(){
  show('업데이트 배포',`<form data-form="publishRelease"><div class="formbody">
  <div class="context">현재 v${h(client.appVersion)} · 마지막 배포 ${data.release?'v'+h(data.release.version):'없음'}</div>
  <p class="hint">관리자만 쓸 수 있고 직원은 읽기만 가능한 W: 공유 폴더에 팀용 ZIP을 원본 이름으로 올려 주세요.</p>
- ${label('공유 드라이브의 ZIP 경로',input('path','W:\\Updates\\YU_Work_Windows_1.2.1.zip','',700))}
+ ${label('공유 드라이브의 ZIP 경로',input('path','W:\\Updates\\YU_Work_Windows_1.3.1.zip','',700))}
  ${label('배포본 SHA-256 검증값',input('sha256','배포 시 함께 받은 검증값 64자리','',64))}
  <p class="hint">배포 안내에서 받은 검증값을 사용하세요. 파일만 바꾸면 새로 배포되지 않습니다. 배포 후에는 더 높은 버전으로만 갱신할 수 있습니다.</p>
  <label class="check"><input type="checkbox" name="confirm" required>팀 전체에 새 버전 팝업과 자동 설치를 승인합니다.</label>
@@ -707,7 +800,7 @@ function help(){
  <h3>내 업무 등록과 검토</h3><p>직접 수행하는 업무는 ‘내 업무 등록’에서 본인 외의 검토자를 지정합니다. 검토자는 제출 후 검토함에서 피드백을 보내거나 마감합니다. 기존 검토자가 사용 중지되면 담당자나 관리자가 상세에서 다시 지정합니다.</p>
  <h3>업무 시작과 예상 마감일</h3><p>상세 내용을 읽은 후 담당자가 ‘내용 확인 완료’를 누릅니다. 요청자 또는 담당자가 예상 마감일을 지정할 수 있으며, 업무를 시작할 때까지 정하면 됩니다. 기존 마감일을 바꿀 때는 사유가 필요합니다.</p>
  <h3>제출과 피드백</h3><p>이메일 보고나 내부 기안은 상세 내용만 적어 제출하세요. 폴더가 있으면 탐색기 주소나 공유 링크를 추가할 수 있습니다. 요청자가 피드백을 보내면 확인 대기로 돌아갑니다. 기존 제출 내역은 그대로 남습니다.</p>
- <h3>PC 알림과 프로그램 종료</h3><p>알림으로 업무 상세를 열어도 자동으로 확인되지 않습니다. 업무 창을 닫아도 알림은 작동합니다. 완전히 종료하려면 오른쪽 위 계정 메뉴나 작업 표시줄 아이콘에서 ‘프로그램 종료’를 선택하세요.</p>
+ <h3>설정과 받은 업무</h3><p>왼쪽 아래 설정에서 닉네임과 프로필 사진을 바꿀 수 있습니다. 팀 모드에서는 상단 전원과 팝업 아이콘에서 자동 시작과 알림 상태를 확인합니다. 편지 숫자는 내용 확인 전인 새 요청과 피드백 건수입니다. 새 버전은 종 모양 알림함과 설정에서 확인합니다.</p><h3>PC 알림과 프로그램 종료</h3><p>알림으로 업무 상세를 열어도 자동으로 확인되지 않습니다. 업무 창을 닫아도 알림은 작동합니다. 완전히 종료하려면 오른쪽 위 계정 메뉴나 작업 표시줄 아이콘에서 ‘프로그램 종료’를 선택하세요.</p>
  <div class="context">${client.mode==='team'?'팀 모드에서 등록한 정보는 로그인한 직원들과 공유됩니다.':'연습 모드의 업무는 이 PC에만 저장되며 팀으로 전송되지 않습니다.'}</div>
  <p class="credits">${h(client.appName)} · ${h(client.appSubtitle)}<br>Pretendard · Lucide · Tossface</p></div><footer>${button('close','확인','','btn primary')}</footer>`)
 }
@@ -730,7 +823,7 @@ async function remote(action,fields={}){
 const msgMap={new:'업무를 요청했습니다.',newProject:'프로젝트를 추가했습니다.',ack:'내용을 확인했습니다.',change:'예상 마감일을 저장했습니다.',begin:'업무를 시작했습니다.',toggle:'오늘의 업무를 변경했습니다.',submit:'검토를 요청했습니다.',feedback:'피드백을 보냈습니다.',finish:'업무를 마감했습니다.',member:'직원 정보를 저장했습니다.',status:'사용 권한을 변경했습니다.'};
 function display(packet,explicit=false){
  const changed=packet.session!==client.session;
- const last=client.mode;
+ const last=client.mode,settingsChanged=packet.mode&&(packet.startup!==client.startup||packet.popup!==client.popup||packet.newVersion!==client.newVersion);
  client=changed?{...packet}:{...client,...packet};
  const warn=$('#statusLine');warn.hidden=!client.warning;warn.textContent=client.warning||'';
  if(!packet.mode){
@@ -747,6 +840,7 @@ function display(packet,explicit=false){
   if(focused&&$('#search')){$('#search').focus();$('#search').setSelectionRange(pos,pos)}
   if(!explicit&&dlg.open&&dlg.classList.contains('drawer')&&task(opened))detail()
  }
+ if(settingsChanged&&!changed&&data){if(!packet.data)render();if(dlg.open&&dlg.querySelector('.settingsBody'))settings()}
  if(packet.focus!==undefined){
   if(packet.focus===0){if(!dlg.open)show('알림 미리보기','<div class="formbody">실제 업무 요청이 오면 여기에 요청 내용과 담당자, 예상 마감일이 나타납니다.</div><footer>'+button('close','확인','','btn primary')+'</footer>')}
   else goIncoming(packet.focus);
@@ -759,11 +853,11 @@ async function control(act,v){
   if(act==='preview'){if(dlg.open)dlg.close();await remote('preview')}
   if(act==='popup'||act==='startup'){
    if(act==='startup'&&!client.keep&&!client.startup)return toast('로그아웃 후 로그인 유지를 선택해 주세요.');
-   const next=await remote('prefs',{[act]:!client[act]});display(next);render();settings()
+   const next=await remote('prefs',{[act]:!client[act]});display(next);settings(act)
   }
-  if(act==='preferences')settings();
+  if(act==='preferences'){mobile=false;$('.layout')?.classList.remove('overlay');settings(v)}
   if(act==='updates'){
-    const packet=await remote('checkUpdate');display(packet);
+    const packet=await remote('checkUpdate');display(packet);if(dlg.open&&dlg.querySelector('.settingsBody'))settings();
     toast(packet.newVersion?'새 버전 v'+packet.newVersion+'을 확인했습니다.':'v'+packet.appVersion+' · 현재 배포된 최신 버전입니다.')
   }
   if(act==='folder')await remote('folder',{id:opened,round:+v});
@@ -783,6 +877,7 @@ async function submitOp(op,args,form=null,showItem=true){
  const submit=form?.querySelector('[type=submit]');if(submit)submit.disabled=true;
  try{
   const packet=await remote('change',{op,args});display(packet,true);
+  if(op==='profile'){dlg.close();toast('내 프로필을 저장했습니다.');return}
   if(op==='member'||op==='status'){dlg.close();accessFilter='all';go('access')}
   else if(op==='moveMenu'){dlg.close();go('project',packet.result.parent,packet.result.child==null?'all':String(packet.result.child));toast('메뉴를 이동했습니다.');return}
   else if(op==='newProject'){dlg.close();if(packet.result.parent!=null)go('project',packet.result.parent,String(packet.result.child));else go('projects')}
@@ -806,6 +901,7 @@ dlg.addEventListener('submit',ev=>{
   if(ids.length===1)args.a=ids[0];
   else args.assignees=ids
  }
+ if(op==='profile'){if(!f.querySelector('[type=submit]').disabled)return submitOp(op,f.profileArgs(),f,false);return}
  if(op==='moveMenu')return saveMove(f,args);
  if(op==='publishRelease')return publishRelease(f,args);
  if(f.dataset.i!==undefined)args.i=+f.dataset.i;
@@ -818,7 +914,7 @@ dlg.addEventListener('submit',ev=>{
 
 document.addEventListener('click',ev=>{
  const b=ev.target.closest('[data-act]'),act=b?.dataset.act,v=b?.dataset.v,t=task(opened);
- if(menu&&!['account','alerts'].includes(act)){menu='';pop()}
+ if(menu&&!['account','alerts','mailbox'].includes(act)){menu='';pop()}
  if(!data||!b||!allowed(me())||busy)return;
  if((['newStaff','editMember','manageStatus','accessFilter','confirmReset','reset'].includes(act)||act==='nav'&&v==='access')&&!isAdmin())return;
  if(act==='selectOthers'||act==='clearRecipients')return pickRecipients(b.closest('form'),act==='selectOthers');
@@ -827,6 +923,7 @@ document.addEventListener('click',ev=>{
  if(act==='manageStatus')return statusDialog(+v);
  if(act==='copyPath')return copyPath(v);
  if(act==='deploy')return deployForm();
+ if(act==='editProfile')return profileDialog();
  if(act==='updates')return control(act);
  if(act==='recovery'&&client.mode==='team')return show('비밀번호 완전 초기화',`<div class="formbody helptext"><p>로그아웃하고 이 PC의 로그인 유지 정보를 지웁니다. 다음 화면에서 가입 이메일로 초기화 메일을 요청할 수 있습니다.</p><div class="context">${h(data.members[me()].email)}</div><p>업무와 사용 권한은 그대로 유지됩니다.</p></div><footer>${button('close','취소','','btn')}${button('startRecovery','로그아웃 후 계속','','btn primary')}</footer>`);
  if(['preview','preferences','popup','startup','logout','startRecovery','quit','folder','switch'].includes(act))return control(act,v);
@@ -847,8 +944,8 @@ document.addEventListener('click',ev=>{
  if(act==='detail'){hideIncoming();return detail(v)}
  if(act==='newStaff'||act==='newProject')return addItem(act==='newStaff');
  if(act==='help')return help();
- if(act==='account'||act==='alerts'){
- menu=menu===act?'':act;if(act==='alerts'){data.seen[me()]=now();remote('read',{at:data.seen[me()]}).catch(()=>{});$('.bell i')?.remove()}pop();return
+ if(act==='account'||act==='alerts'||act==='mailbox'){
+ menu=menu===act?'':act;if(act==='alerts'){data.seen[me()]=now();remote('read',{at:data.seen[me()]}).catch(()=>{});if(!client.newVersion)$('.bell i')?.remove()}pop();return
  }
  if(act==='close')return dlg.close();
  if(act==='back')return detail();

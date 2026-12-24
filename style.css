@@ -433,4 +433,75 @@ dialog.form:has(.recipientPicker){width:min(558px,95vw)}
 @media(max-width:375px){.recipientList{grid-template-columns:minmax(0,1fr)}}
 
 
+/* Account, PC settings and assignment inbox */
+.avatar img,.avatar canvas{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit;min-width:0;min-height:0}
+.avatar:has(img),.avatar:has(canvas){grid-template:100%/100%;overflow:hidden}
+td .aliasPair,td .aliasPair>span,td .aliasPair>small{display:block;min-width:0;overflow-wrap:anywhere;line-height:1.45}
+td .aliasPair>small{font-size:.83rem;color:var(--mid);margin:2px 0 0;font-weight:490}
+.footActions{display:flex;gap:2px;align-items:center}
+.sideFoot .footActions .help{display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;padding-inline:5px;flex:1 1 auto;width:auto;font-size:.92rem}
+.sideFoot .footActions button:first-child{color:var(--yu);font-weight:650}
+header .tools{gap:10px}
+header .search{margin-right:12px}
+header .search input{min-width:0}
+header .pcIndicator{position:relative;display:inline-flex;align-items:center;height:34px;gap:5px;padding:0 9px;border-radius:10px;background:#f3f5f8;color:#607187;font-size:.85rem;white-space:nowrap}
+header .pcIndicator span,header .pcIndicator b{display:inline}
+header .pcIndicator b{font-weight:700;color:inherit}
+header .pcIndicator.enabled{background:#e9f7f5;color:#00736e;box-shadow:none}
+header .pcIndicator:hover{box-shadow:inset 0 0 0 1px currentColor}
+.mailbox{width:40px;height:36px;position:relative;border-radius:50%;color:#3d526d;margin-left:3px}
+.mailbox:hover,.mailbox[aria-expanded=true]{background:#ebf3fe;color:var(--yu)}
+.mailbox b{position:absolute;top:-3px;right:0;display:grid;place-items:center;min-width:20px;height:20px;border:2px solid white;padding:0 4px;border-radius:999px;background:#d94342;color:#fff;font:700 11px/1 Pretendard,sans-serif;font-variant-numeric:tabular-nums}
+.inboxPanel h3{display:flex;align-items:center;justify-content:space-between}
+.inboxPanel h3 span,.pop.inboxPanel small{color:var(--yu);font-size:.84rem;font-weight:620}
+.inboxPanel button{border-top:1px solid #edf1f6}
+.inboxPanel strong{display:block;font-size:1rem;margin:3px 0}
+.pop.inboxPanel p{margin:2px 0;line-height:1.55}
+.inboxPanel .inboxGuide{padding:10px 12px;background:#f5f8fc;border-radius:10px}
+.pop .versionNotice,.settingsBody .versionNotice{display:flex;align-items:center;text-align:left;justify-content:flex-start;gap:12px;width:100%;background:#eaf3ff;border-radius:12px;color:var(--yu);padding:12px 14px;margin:2px 0 8px}
+.pop .versionNotice svg{margin:0}
+.versionNotice strong{font-size:.97rem}
+.versionNotice small,.myProfile small,.settingRow small{display:block;font-size:.865rem;line-height:1.5;font-weight:475;color:#566b86;margin-top:3px}
+.versionNotice:hover,.pop .versionNotice:hover{background:#dfeeff}
+.settingsBody,.profileBody{gap:18px}
+.settingsBody h3{font-size:.93rem;color:var(--yu);font-weight:680}
+.myProfile,.settingRow,.photoRow{display:flex;align-items:center;gap:14px;min-width:0}
+.myProfile{width:100%;text-align:left;background:#f3f7fd;border-radius:16px;padding:17px;color:var(--yu)}
+.myProfile:hover{background:#ecf2fc}
+.myProfile .avatar{width:48px;height:48px;font-size:1.15rem}
+.myProfile>div,.settingRow>div,.photoRow>div:last-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.myProfile strong,.settingRow strong,.photoRow strong{color:var(--text);font-weight:650;line-height:1.5}
+.settingRow{padding:14px 0;color:var(--yu)}
+.settingRow+.settingRow{border-top:1px solid var(--line)}
+.settingRow .btn,.settingSwitch{flex-shrink:0}
+.settingsBody .versionNotice{margin:12px 0 0}
+.settingSwitch{display:inline-flex;align-items:center;gap:8px;color:#596a80;background:transparent;font-size:.89rem;font-weight:600;min-height:40px}
+.settingSwitch i{display:block;width:42px;height:24px;border-radius:20px;background:#a1afc1;padding:3px}
+.settingSwitch i:before{content:"";display:block;width:18px;height:18px;background:white;border-radius:50%;box-shadow:0 1px 3px #0b2a4f30}
+.settingSwitch[aria-checked=true]{color:var(--yu)}
+.settingSwitch[aria-checked=true] i{background:var(--yu)}
+.settingSwitch[aria-checked=true] i:before{transform:translateX(18px)}
+.settingSwitch:disabled,.photoActions button:disabled{opacity:.55;cursor:default}
+.prefDetail,.profileNote{display:flex;align-items:center;gap:10px;background:#f5f8fc;padding:10px 12px;border-radius:11px}
+.prefDetail p,.profileNote,.photoHelp,.profileBody small{font-size:.88rem;line-height:1.55;color:#51647c}
+.prefDetail p{flex:1}
+.prefDetail .btn,.photoActions .btn,.settingRow .btn{height:35px;font-size:.87rem;padding:0 10px;white-space:nowrap}
+.photoRow .avatar{width:72px;height:72px;font-size:1.45rem}
+.photoActions{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+.photoHelp,.profileBody small{margin-top:-9px}
+.profileBody .error:empty{display:none}
+@media(max-width:1250px){header .tools{gap:6px}header .pcIndicator{padding:0 7px}header .pcIndicator span{display:none}}
+@media(max-width:840px){header .tools{gap:3px}header .pcIndicator{height:32px;width:32px;padding:0}header .pcIndicator b{display:none}
+header .pcIndicator:after{content:"";position:absolute;bottom:1px;right:1px;width:9px;height:9px;border:1.5px solid white;border-radius:50%;background:#8996a5}
+header .pcIndicator.enabled:after{background:#008982}
+header .pcIndicator.disabled:before{content:"";position:absolute;width:20px;height:1.7px;transform:rotate(44deg);background:currentColor;box-shadow:0 -1px #f3f5f8}
+header .accountTrigger strong,header .tools .divider{display:none}}
+@media(max-width:540px){header .tools{gap:2px;margin-left:2px}header .search{margin-right:3px}
+header .mailbox,header .bell,header .pcIndicator{width:30px;height:32px}
+header .mailbox{margin-right:3px}header .accountTrigger>svg{display:none}
+.settingsBody .settingRow,.myProfile,.photoRow{gap:9px}.settingRow>svg,.settingSwitch span{display:none}
+.prefDetail{flex-direction:column;align-items:flex-start}.settingRow:has(.btn){flex-wrap:wrap}.settingRow:has(.btn)>div{min-width:170px}}
+@media(max-width:380px){header .search svg{display:none}header .search{padding:0 4px}header .accountTrigger{padding:1px}.photoRow .avatar{width:58px;height:58px}}
+
+
 .loginBrand .wordMark,.brand .wordMark{display:grid;place-items:center;border-radius:14px;background:#153974;color:white;font-size:20px;font-weight:820;width:48px;height:48px;flex:none}

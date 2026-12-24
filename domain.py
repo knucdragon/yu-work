@@ -1,14 +1,19 @@
 """Validated, deterministic state transitions for local and shared workspaces."""
 from __future__ import annotations
 
+import base64
+import binascii
 import copy
 import datetime as dt
 import re
+import struct
+import unicodedata
+import zlib
 from urllib.parse import urlsplit
 
 KST = dt.timezone(dt.timedelta(hours=9))
 ADMIN = {'member', 'status'}
-OPS = ADMIN | {'newProject','moveMenu','new','ack','begin','change','toggle','submit','feedback','finish'}
+OPS = ADMIN | {'profile','newProject','moveMenu','new','ack','begin','change','toggle','submit','feedback','finish'}
 
 
 class Error(ValueError):
@@ -82,6 +87,49 @@ def identify(d, address):
         if m['email'] == address and m['enabled']:
             return i
     raise Error('등록되지 않았거나 사용이 중지된 계정입니다. 관리자에게 문의해 주세요.')
+
+
+def thumbnail(rgb):
+    """Accept only fixed-size pixels, never an uploaded file, URL or metadata."""
+    size = 72
+    stride = size * 3
+    message = '프로필 사진을 다시 선택해 주세요.'
+    check(isinstance(rgb,str) and len(rgb)==stride*size*4//3, message)
+    try:
+        pixels = base64.b64decode(rgb, validate=True)
+    except (ValueError,binascii.Error):
+        raise Error(message) from None
+    check(len(pixels)==stride*size, message)
+    def chunk(key, payload):
+        return (struct.pack('>I',len(payload)) + key + payload +
+                struct.pack('>I',zlib.crc32(key+payload)))
+    header = struct.pack('>IIBBBBB',size,size,8,2,0,0,0)
+    rows = b''.join(b'\0'+pixels[i:i+stride] for i in range(0,len(pixels),stride))
+    png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR',header) +
+           chunk(b'IDAT',zlib.compress(rows)) + chunk(b'IEND',b''))
+    return base64.b64encode(png).decode('ascii')
+
+
+def edit_profile(d, actor, a):
+    check(set(a) <= {'nickname','photo','profileVersion'})
+    member = d['members'][actor]
+    revision = member.get('profileVersion',0)
+    check(type(a.get('profileVersion')) is int and a['profileVersion']==revision,
+          '다른 창에서 프로필이 변경되었습니다. 다시 열어 주세요.')
+    nick = unicodedata.normalize('NFC',text(a.get('nickname'),12,False))
+    check(nick.isprintable(), '닉네임에는 제어 문자를 사용할 수 없습니다.')
+    if nick:
+        key = nick.casefold()
+        for i, other in enumerate(d['members']):
+            if i != actor:
+                check(key not in (d['people'][i].casefold(),other.get('nickname','').casefold()),
+                      '다른 직원이 사용 중인 이름입니다.')
+    if 'photo' in a:
+        if a['photo']=='':
+            member.pop('photo',None)
+        else:
+            member['photo'] = thumbnail(a['photo'])
+    member.update(nickname=nick,profileVersion=revision+1)
 
 
 def visible(d, actor):
@@ -319,6 +367,9 @@ def transition(original, address, op, a, at, *, replay=False):
         check(actor == 0)
         result['member'] = edit_member(d, op, a, at)
         return d, result
+    if op=='profile':
+        edit_profile(d,actor,a)
+        return d,result
     if op=='moveMenu':
         return d,move_menu(d,a,actor,at)
     if op == 'newProject':
@@ -419,7 +470,10 @@ def notifications(d, me):
             sender=next((e['who'] for e in reversed(t['events']) if e['what'].endswith('재요청')),t['r'])
         else:
             continue
-        items.append(dict(key=key,id=t['id'],kind=kind,title=t['title'],sender=d['people'][sender],
+        real=d['people'][sender]
+        nick=d['members'][sender].get('nickname')
+        label=f'{nick} ({real})' if nick and nick!=real else real
+        items.append(dict(key=key,id=t['id'],kind=kind,title=t['title'],sender=label,
                           project=project_label(d,t),due=t['due'],round=t['round']))
     return items
 

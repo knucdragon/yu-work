@@ -203,6 +203,10 @@ class Firebase:
                     check(obj.get('reviewer') is not None and obj['r']==obj['reviewer'])
                     obj['r']=obj['a']
                 op=event['op']
+                if op=='change' and isinstance(obj,dict) and obj.get('kind')=='profile' and 'id' not in obj:
+                    op='profile'
+                    obj.pop('kind')
+                    obj.pop('_format',None)
                 if op=='change' and isinstance(obj,dict) and obj.get('kind')=='addChild' and 'parent' in obj and 'id' not in obj:
                     op='newProject'
                 if op=='change' and isinstance(obj,dict) and obj.get('kind')=='moveMenu' and 'id' not in obj:
@@ -254,6 +258,10 @@ class Firebase:
         prospective,out=transition(self.data,self.account,op,args,now())
         access=prospective['members'][out['member']] if 'member' in out else None
         packet=args
+        if op=='profile':
+            # No task id. Earlier clients ignore this event without allocating a task.
+            op='change'
+            packet=dict(args,kind='profile')
         if op=='new' and 'assignees' in args:
             # Previous readers still see one normal task, even if it is a self-task.
             packet=dict(args,a=prospective['tasks'][0]['a'])

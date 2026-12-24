@@ -68,6 +68,17 @@ def start_command():
     return [str(Path(sys.executable).with_name('pythonw.exe')),str(BASE/'main.py'),'--background']
 
 
+def registered_launcher(value):
+    if value==subprocess.list2cmdline(start_command()):
+        return True
+    # After an update the original launcher still forwards --background.
+    if not (getattr(sys,'frozen',False) and isinstance(value,str) and value.endswith(' --background')):
+        return False
+    exe=Path(value.removesuffix(' --background').strip('"'))
+    return (exe.is_absolute() and exe.name.lower()=='yuwork.exe' and
+            subprocess.list2cmdline([str(exe),'--background'])==value and exe.is_file())
+
+
 def startup(enable=None):
     if sys.platform!='win32':
         return False
@@ -82,7 +93,7 @@ def startup(enable=None):
             except FileNotFoundError:
                 pass
         try:
-            return winreg.QueryValueEx(h,'YUWork')[0]==subprocess.list2cmdline(start_command())
+            return registered_launcher(winreg.QueryValueEx(h,'YUWork')[0])
         except FileNotFoundError:
             return False
 
@@ -108,6 +119,7 @@ class Desktop:
         except (ValueError,OSError):
             self.pref={}
         self.auto=startup()
+        self.checked_auto=time.monotonic()
         self.keep=False
         self.session_note=''
         self.reset_sent={}
@@ -323,6 +335,12 @@ class Desktop:
             check(not self.restarting,'업데이트를 적용합니다. 다시 열린 프로그램을 이용하세요.')
             if path=='state':
                 self.ping=time.monotonic()
+                if self.db and self.db.mode=='team' and self.ping-self.checked_auto>15:
+                    self.checked_auto=self.ping
+                    try:
+                        self.auto=startup()
+                    except OSError:
+                        pass
                 if values.get('session')==self.session and isinstance(values.get('view'),str):
                     key=values['view'][:64]
                     self.editors={k:v for k,v in self.editors.items() if v>self.ping}
@@ -410,7 +428,8 @@ class Desktop:
                     self.current()['navigation']=order
                     self.save()
                 if 'startup' in values:
-                    check(values['startup'] is False or (self.keep and self.db.mode=='team'))
+                    check(self.db.mode=='team' and type(values['startup']) is bool and
+                          (not values['startup'] or self.keep))
                     self.auto=startup(values['startup'] is True)
                 if 'popup' in values:
                     self.current()['popup']=values['popup'] is True

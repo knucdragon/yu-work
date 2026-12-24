@@ -74,6 +74,86 @@ class TestShared(unittest.TestCase):
         client.sync()
         return client.update(op,dict(id=1,version=task(client.data,1)['version'],**kw))
 
+    def test_profile_sync_replay_and_remove(self):
+        import base64,json
+        raw=base64.b64encode(bytes(range(243))*64).decode('ascii')
+        prev=copy.deepcopy(self.b.data)
+        self.b.update('profile',dict(profileVersion=0,nickname='  Pilot  ',photo=raw))
+        event=self.team.events[self.team.head['key']]
+        self.assertEqual(event['op'],'change')
+        self.assertNotIn('id',json.loads(event['payload']))
+        self.assertLess(len(event['payload']),24000)
+        self.a.sync()
+        self.assertEqual(self.a.data,self.b.data)
+        m=self.a.data['members'][1]
+        self.assertEqual(m['nickname'],'Pilot')
+        self.assertEqual(m['version'],prev['members'][1]['version'])
+        self.assertEqual(m['profileVersion'],1)
+        self.assertEqual(prev['tasks'],self.a.data['tasks'])
+        self.assertEqual(prev['people'],self.a.data['people'])
+        self.assertEqual(prev['permissionEvents'],self.a.data['permissionEvents'])
+        self.assertNotIn('email',visible(self.a.data,1)['members'][0])
+        image=base64.b64decode(m['photo'])
+        self.assertEqual(image[:8],b'\x89PNG\r\n\x1a\n')
+        self.assertEqual(image[16:24],b'\x00\x00\x00H'*2)
+        self.b.update('profile',dict(profileVersion=1,nickname='Other'))
+        self.assertEqual(m['photo'],self.b.data['members'][1]['photo'])
+        with self.assertRaises(Error):self.a.update('profile',dict(profileVersion=0,nickname='other'))
+        self.b.update('profile',dict(profileVersion=2,nickname='',photo=''))
+        c=self.team.client(OWNER)
+        c.sync()
+        self.assertEqual(c.data,self.b.data)
+        self.assertNotIn('photo',c.data['members'][1])
+        self.assertFalse(c.data['members'][1]['nickname'])
+
+    def test_profile_rejects_spoofing_stale_and_invalid_edits(self):
+        args=dict(profileVersion=0,nickname='Member')
+        for changes in [dict(i=0),dict(id=1),dict(actor=OWNER),dict(email=OWNER),dict(enabled=True),
+                        dict(nickname='team owner'),dict(nickname='A'*13),dict(nickname='a\u202eb'),
+                        dict(photo='https://example.org/image'),dict(photo='#'*20736),
+                        dict(profileVersion=False),dict(profileVersion=-1)]:
+            with self.assertRaises(Error):self.b.update('profile',dict(args,**changes))
+        self.b.update('profile',args)
+        with self.assertRaises(Error):self.b.update('profile',args)
+        self.a.update('profile',dict(profileVersion=0,nickname='Admin'))
+        self.b.sync()
+        self.assertEqual(notifications(self.b.data,1)[0]['sender'],'Admin (Team owner)')
+        self.act(self.b,'ack')
+        self.assertFalse(notifications(self.b.data,1))
+
+    def test_start_and_popup_settings_are_independent(self):
+        with tempfile.TemporaryDirectory() as base,patch('service.startup',return_value=False) as reg:
+            desk=Desktop(Path(base),self.a.cfg)
+            desk.start(self.a)
+            def prefs(**values):
+                return desk.dispatch('prefs',dict(session=desk.session,**values))
+            with self.assertRaises(Error):prefs(startup=True)
+            reg.assert_called_once_with()
+            desk.keep=True
+            reg.return_value=True
+            self.assertTrue(prefs(startup=True)['startup'])
+            reg.assert_called_with(True)
+            state=prefs(popup=False)
+            self.assertTrue(state['startup'])
+            self.assertFalse(state['popup'])
+            reg.return_value=False
+            self.assertFalse(prefs(startup=False)['startup'])
+            reg.assert_called_with(False)
+            self.assertTrue(prefs(popup=True)['popup'])
+
+    def test_registered_launcher_after_upgrade(self):
+        import service,subprocess
+        with tempfile.TemporaryDirectory() as base,patch.object(service.sys,'frozen',True,create=True):
+            exe=Path(base)/'Old version'/'YUWork.exe'
+            exe.parent.mkdir()
+            exe.touch()
+            value=subprocess.list2cmdline([str(exe),'--background'])
+            self.assertTrue(service.registered_launcher(value))
+            self.assertFalse(service.registered_launcher(value+' --other'))
+            self.assertFalse(service.registered_launcher(value.replace('YUWork.exe','Unknown.exe')))
+            exe.unlink()
+            self.assertFalse(service.registered_launcher(value))
+
     def test_two_clients(self):
         a,b=self.a,self.b
         self.assertEqual(a.data,b.data)
@@ -616,6 +696,13 @@ class TestUpdates(unittest.TestCase):
         desk=Desktop(self.home,self.cfg)
         desk.start(b)
         self.assertEqual(desk.mail.get(timeout=1)[0],'upgrade')
+        desk.postpone()
+        desk.dispatch('prefs',dict(session=desk.session,popup=False))
+        desk.prompt_update()
+        self.assertIsNone(desk.update_prompt)
+        self.assertEqual(desk.state()['newVersion'],'9.0.0')
+        desk.dispatch('checkUpdate',dict(session=desk.session))
+        self.assertEqual(desk.update_prompt,self.info)
         with self.assertRaises(Error):desk.dispatch('deploy',dict(session=desk.session,**self.info))
         with self.assertRaises(Error):desk.dispatch('change',dict(op='member',session=desk.session,args=args))
 
