@@ -1,4 +1,4 @@
-"""YU Work. Validated, deterministic state transitions for local and shared workspaces."""
+"""Validated, deterministic state transitions for local and shared workspaces."""
 from __future__ import annotations
 
 import copy
@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 KST = dt.timezone(dt.timedelta(hours=9))
 ADMIN = {'member', 'status'}
-OPS = ADMIN | {'newProject','new','ack','begin','change','toggle','submit','feedback','finish'}
+OPS = ADMIN | {'newProject','moveMenu','new','ack','begin','change','toggle','submit','feedback','finish'}
 
 
 class Error(ValueError):
@@ -177,7 +177,7 @@ def child_index(d, parent, raw):
         return None
     index=number(raw)
     labels=d.get('subprojects',{}).get(str(parent),[])
-    check(0<=index<len(labels),'선택한 프로젝트의 하위 메뉴를 확인하세요.')
+    check(0<=index<len(labels) and labels[index] is not None,'하위 메뉴가 변경되었습니다. 다시 선택해 주세요.')
     return index
 
 
@@ -186,6 +186,61 @@ def project_label(d,t):
     if t.get('child') is None:
         return base
     return base+' › '+d['subprojects'][str(t['p'])][t['child']]
+
+
+def order_for(d, parent=None):
+    if parent is None:
+        return d.setdefault('projectOrder',list(range(len(d['projects']))))
+    labels=d.get('subprojects',{}).get(str(parent),[])
+    return d.setdefault('childOrders',{}).setdefault(str(parent),[i for i,v in enumerate(labels) if v is not None])
+
+
+def check_label(d,parent,label):
+    check(label not in ('전체','미분류') and label!=d['projects'][parent],
+          '상위 프로젝트, 전체, 미분류와 다른 이름을 입력하세요.')
+    labels=d.get('subprojects',{}).get(str(parent),[])
+    check(not any(v and v.casefold()==label.casefold() for v in labels),'같은 이름의 하위 메뉴가 이미 있습니다.')
+
+
+def move_menu(d,a,actor,at):
+    check(a.get('menuRev')==d.get('menuRev',0),'메뉴 구성이 바뀌었습니다. 이동 창을 다시 열어 주세요.')
+    src=number(a.get('parent'))
+    dst=number(a.get('target'))
+    pos=number(a.get('position'))
+    check(all(0<=i<len(d['projects']) for i in (src,dst)),'프로젝트를 확인하세요.')
+    child=child_index(d,src,a.get('child'))
+    item=src if child is None else child
+    count=0
+    if child is None or src==dst:
+        check(src==dst,'프로젝트는 다른 프로젝트 안으로 이동할 수 없습니다.')
+        order=order_for(d,None if child is None else src)
+        check(0<=pos<len(order) and item in order,'이동할 위치를 확인하세요.')
+        check(order[pos]!=item,'현재와 다른 위치를 선택하세요.')
+        order.remove(item)
+        order.insert(pos,item)
+    else:
+        # Never recycle an index. An open task form must not silently switch to a different child.
+        first=d['subprojects'][str(src)]
+        label=first[child]
+        check_label(d,dst,label)
+        dest=d['subprojects'].setdefault(str(dst),[])
+        target_order=order_for(d,dst)
+        check(0<=pos<=len(target_order),'이동할 위치를 확인하세요.')
+        linked=[t for t in d['tasks'] if t['p']==src and t.get('child')==child]
+        count=len(linked)
+        check(a.get('affected')==count,'연결된 업무 수가 달라졌습니다. 이동할 업무 수를 다시 확인하세요.')
+        order_for(d,src).remove(child)
+        first[child]=None
+        d['movedBranches']=True
+        item=len(dest)
+        dest.append(label)
+        target_order.insert(pos,item)
+        for t in linked:
+            t.update(p=dst,child=item,version=t['version']+1)
+            t['events'].append(dict(at=at,who=actor,what='하위 메뉴 이동',
+                detail=f"{d['projects'][src]} › {label} → {d['projects'][dst]} › {label}"))
+    d['menuRev']=d.get('menuRev',0)+1
+    return dict(parent=dst,child=None if child is None else item,affected=count)
 
 
 def transition(original, address, op, a, at, *, replay=False):
@@ -213,20 +268,22 @@ def transition(original, address, op, a, at, *, replay=False):
         check(actor == 0)
         result['member'] = edit_member(d, op, a, at)
         return d, result
+    if op=='moveMenu':
+        return d,move_menu(d,a,actor,at)
     if op == 'newProject':
+        d['menuRev']=d.get('menuRev',0)+1
         if 'parent' in a:
             parent=number(a['parent'])
             check(0<=parent<len(d['projects']),'상위 프로젝트를 확인하세요.')
             label=text(a.get('label'),30)
             children=d.setdefault('subprojects',{}).setdefault(str(parent),[])
-            check(len(children)<2,'프로젝트마다 하위 메뉴는 최대 2개까지 만들 수 있습니다.')
-            check(label not in ('전체','미분류') and label!=d['projects'][parent],
-                  '상위 프로젝트, 전체, 미분류와 다른 이름을 입력하세요.')
-            check(all(v.casefold()!=label.casefold() for v in children),'이미 등록한 하위 메뉴입니다.')
+            check_label(d,parent,label)
+            order_for(d,parent).append(len(children))
             children.append(label)
             return d,dict(parent=parent,child=len(children)-1)
         label = text(a.get('label'), 40)
         check(label not in d['projects'], '이미 등록한 프로젝트입니다.')
+        order_for(d).append(len(d['projects']))
         d['projects'].append(label)
         return d, result
     if op == 'new':

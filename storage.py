@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import branding
 from domain import KST, Error, check, email, fresh, identify, now, text, transition
 
 def dump(value):
@@ -77,7 +78,7 @@ def auth_request(url, body, form=False):
             exc.close()
         if code=='EMAIL_NOT_FOUND' and body.get('requestType')=='PASSWORD_RESET':
             return {}
-        credentials='이메일 또는 YU Work 비밀번호가 맞지 않습니다. 비밀번호를 잊었다면 ‘비밀번호 완전 초기화’를 선택하세요.'
+        credentials=f'이메일 또는 {branding.NAME} 비밀번호가 맞지 않습니다. 비밀번호를 잊었다면 ‘비밀번호 완전 초기화’를 선택하세요.'
         errors = {'EMAIL_EXISTS':'가입된 이메일입니다. 로그인해 주세요.',
           'TOO_MANY_ATTEMPTS_TRY_LATER':'시도 횟수를 초과했습니다. 잠시 후 다시 시도하세요.',
           'INVALID_LOGIN_CREDENTIALS':credentials,
@@ -204,6 +205,10 @@ class Firebase:
                 op=event['op']
                 if op=='change' and isinstance(obj,dict) and obj.get('kind')=='addChild' and 'parent' in obj and 'id' not in obj:
                     op='newProject'
+                if op=='change' and isinstance(obj,dict) and obj.get('kind')=='moveMenu' and 'id' not in obj:
+                    op='moveMenu'
+                if op=='new' and isinstance(obj,dict) and 'branchIndex' in obj:
+                    obj['child']=obj['branchIndex']
                 self.data,_=transition(self.data,event['actor'],op,obj,when,replay=True)
             except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
                 # Invalid submissions never change accepted tasks or authorizations.
@@ -244,6 +249,8 @@ class Firebase:
 
     def update(self,op,args):
         self.sync()
+        if op=='new':
+            check(isinstance(args,dict) and 'branchIndex' not in args)
         prospective,out=transition(self.data,self.account,op,args,now())
         access=prospective['members'][out['member']] if 'member' in out else None
         packet=args
@@ -255,6 +262,15 @@ class Firebase:
             # Keep top-level project indexes stable in pre-1.1 readers.
             op='change'
             packet=dict(kind='addChild',parent=args['parent'],label=args['label'])
+        if op=='moveMenu':
+            op='change'
+            packet=dict(args,kind='moveMenu')
+            packet.pop('id',None)
+        if op=='new' and prospective['tasks'][0].get('child') is not None:
+            # Readers limited to two submenus still need every task to keep its original ID.
+            index=prospective['tasks'][0]['child']
+            if index>=2 or self.data.get('movedBranches'):
+                packet=dict(packet,branchIndex=index,child='')
         key=self.publish(op,dict(packet,_format=2),access)
         event=self.db('/events/'+key)
         check(self.apply_remote(event),'저장 시점에 업무 조건이 달라졌습니다. 날짜와 상태를 다시 확인하세요.')

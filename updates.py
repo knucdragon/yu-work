@@ -11,7 +11,7 @@ import sys
 import tempfile
 import zipfile
 
-VERSION='1.1.0'
+VERSION='1.1.1'
 LIMIT=96*1024*1024
 
 

@@ -13,6 +13,7 @@ import threading
 import time
 import webbrowser
 import updates
+import branding
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -285,12 +286,14 @@ class Desktop:
 
     def state(self, rev=None, session=''):
         out=dict(session=self.session,mode=self.db.mode if self.db else '',warning=self.warning or self.update_notice or self.session_note,
+                 appName=branding.NAME,appSubtitle=branding.SUBTITLE,
                  appVersion=updates.VERSION,newVersion=(self.available() or {}).get('version',''),
                  configured=bool(self.cfg),startup=self.auto,keep=self.keep,savedLogin=self.ticket.is_file())
         if self.db:
             i=identify(self.db.data,self.db.account)
             prefs=self.current()
-            out.update(popup=prefs['popup'],seen=prefs['seen'],revision=self.db.data['rev'])
+            out.update(popup=prefs['popup'],seen=prefs['seen'],revision=self.db.data['rev'],
+                       navigation=prefs.get('navigation',{}))
             if session!=self.session or rev!=self.db.data['rev']:
                 out['data']=visible(self.db.data,i)
             if self.focus is not None:
@@ -398,6 +401,14 @@ class Desktop:
                     self.focus=None
                 return {}
             if path=='prefs':
+                if 'navigation' in values:
+                    order=values['navigation']
+                    defaults={'work':['all','today','mine','sent','review'],'groups':['projects','staff']}
+                    check(isinstance(order,dict) and order.keys()==defaults.keys() and
+                          all(isinstance(order[k],list) and all(type(v) is str for v in order[k]) and
+                              sorted(order[k])==sorted(ids) for k,ids in defaults.items()),'메뉴 순서를 확인하세요.')
+                    self.current()['navigation']=order
+                    self.save()
                 if 'startup' in values:
                     check(values['startup'] is False or (self.keep and self.db.mode=='team'))
                     self.auto=startup(values['startup'] is True)

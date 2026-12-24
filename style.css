@@ -356,4 +356,34 @@ dl{grid-template-columns:95px minmax(0,1fr)}
 }
 
 
+/* Identity, menu order and long project lists */
+button.brand{display:grid;grid-template-columns:43px minmax(0,1fr);grid-template-rows:auto auto;align-content:center;align-items:center;flex:none;column-gap:10px;row-gap:4px;min-height:93px;padding:8px 17px;margin:0 0 7px}
+button.brand img{width:43px;height:43px}
+button.brand b{font-size:1.59rem;line-height:1.18;font-weight:790;letter-spacing:-.033em}
+button.brand .brandSubtitle{grid-column:1/-1;white-space:normal;word-break:keep-all;font-size:.789rem;line-height:1.38;margin:0;color:#506782}
+.loginBrand small{display:block;word-break:keep-all;line-height:1.45;margin-top:3px}
+.loginFoot{display:flex;align-items:center;justify-content:space-between;color:var(--muted);margin-top:16px}
+.loginBox .loginFoot .exitLogin,.loginFoot small{margin:0}
+.treeActions{display:flex;align-items:center;gap:5px}
+.treeActions .sortMenus{display:inline-flex;gap:3px;align-items:center;margin-right:0;color:#406386;font-size:.77rem;border-radius:7px;padding:5px 6px;white-space:nowrap}
+.sortMenus svg{width:14px;height:14px}
+.treeActions .sortMenus:hover,.treeActions .sortMenus:focus-visible{background:#eaf2ff;color:var(--yu)}
+.navset .treeActions .icononly{width:27px;height:27px;margin-right:0}
+[data-move-key]{user-select:none}
+.arranging .side-scroll,.arranging .side-scroll button{cursor:grabbing;user-select:none}
+.branches .moveLink{border-style:solid}
+.branches .branchSelect{width:clamp(210px,35%,360px);max-width:100%;min-width:0}
+.branchSelect select,.formbody .field select{min-width:0;max-width:100%;text-overflow:ellipsis}
+.groups .branchSelect{flex:1 1 180px}
+[data-form="moveMenu"] .targetSlot:empty{display:none}
+[data-form="moveMenu"] .field,.targetSlot,.positionSlot{min-width:0}
+.moveNote{display:grid;gap:6px;overflow-wrap:anywhere;word-break:keep-all;line-height:1.55}
+.moveNote small{color:#526686;font-size:.86rem}
+.moveNote.conflict{color:#ad3a35;background:#fff4f1}
+[data-move-key].dropBefore{box-shadow:inset 0 3px #1475c7}
+[data-move-key].dropAfter{box-shadow:inset 0 -3px #1475c7}
+[data-move-key].dropIn{outline:2px solid #1475c7;outline-offset:-2px;background:#e6f4ff}
+@media(max-height:800px){button.brand{min-height:79px;margin-bottom:4px;row-gap:2px}button.brand img{width:39px;height:39px}}
+@media(max-width:480px){.loginBrand{gap:10px}.loginBrand img{width:46px;height:46px}.loginBrand small{font-size:.82rem}.branches .branchSelect{width:100%}}
+
 .loginBrand .wordMark,.brand .wordMark{display:grid;place-items:center;border-radius:14px;background:#153974;color:white;font-size:20px;font-weight:820;width:48px;height:48px;flex:none}

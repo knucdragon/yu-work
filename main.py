@@ -14,6 +14,7 @@ from tkinter import messagebox
 import urllib.request
 import webbrowser
 import updates
+import branding
 
 from service import BASE, WEB, HOME, Desktop, load_config, serve
 
@@ -27,7 +28,7 @@ def focus_app():
     def visit(hwnd,param):
         text=ct.create_unicode_buffer(512)
         user.GetWindowTextW(w.HWND(hwnd),text,512)
-        if user.IsWindowVisible(w.HWND(hwnd)) and '· YU Work' in text.value:
+        if user.IsWindowVisible(w.HWND(hwnd)) and ('· '+branding.NAME) in text.value:
             found.append(hwnd)
             return False
         return True
@@ -61,7 +62,7 @@ class Tray:
         if not ico:
             u.LoadIconW.restype=w.HICON
             ico=u.LoadIconW(None,32512)
-        self.nid=NID(ct.sizeof(NID),h,1,7,0x8051,ico,'YU Work  ·  업무 열기 / 메뉴')
+        self.nid=NID(ct.sizeof(NID),h,1,7,0x8051,ico,branding.TITLE)
         self.shell=ct.windll.shell32.Shell_NotifyIconW
         self.proc=ct.WINFUNCTYPE(ct.c_ssize_t,w.HWND,w.UINT,w.WPARAM,w.LPARAM)
         self.setproc=u.SetWindowLongPtrW
@@ -96,7 +97,7 @@ class Shell:
         self.pending=[]
         self.upgrade=None
         root.withdraw()
-        root.title('YU Work')
+        root.title(branding.TITLE)
         root.configure(bg='white')
         if (BASE/'work.ico').exists() and sys.platform=='win32':
             root.iconbitmap(default=str(BASE/'work.ico'))
@@ -104,11 +105,12 @@ class Shell:
             self.tray=Tray(root,lambda a:app.mail.put((a,None)))
         except Exception:
             self.tray=None
-        tk.Label(root,text='YU Work',font=('Malgun Gothic',15,'bold'),bg='white',fg='#153974').pack(padx=36,pady=12)
+        tk.Label(root,text=branding.NAME,font=('Malgun Gothic',15,'bold'),bg='white',fg='#153974').pack(padx=36,pady=(12,1))
+        tk.Label(root,text=branding.SUBTITLE,font=('Malgun Gothic',10),bg='white',fg='#53647c').pack(padx=22,pady=(0,12))
         self.button(root,'업무 열기',self.launch).pack(fill='x',padx=24,pady=(0,6))
         self.button(root,'프로그램 종료',self.close,True).pack(fill='x',padx=24,pady=(0,16))
         self.menu=tk.Menu(root,tearoff=False)
-        self.menu.add_command(label='YU Work 열기',command=self.launch)
+        self.menu.add_command(label=branding.NAME+' 열기',command=self.launch)
         self.menu.add_separator()
         self.menu.add_command(label='프로그램 종료',command=self.close)
         if self.tray and self.tray.ready:
@@ -157,7 +159,8 @@ class Shell:
         heading=('알림 미리보기' if item.get('preview') else
                  '결과물 검토 요청' if item.get('kind')=='review' else
                  '새 업무 요청' if not item['round'] else f"피드백 {item['round']}회 · 수정 요청")
-        label(head,'YU Work     '+heading,'#153974',10,True).pack(side='left')
+        label(head,branding.NAME+'  ·  '+heading,'#153974',10,True).pack(side='left')
+        label(panel,branding.SUBTITLE,'#62758e',9).pack(fill='x')
         tk.Button(head,text='×',command=self.dismiss,width=2,font=('Arial',15),fg='#64768e',bg='white',relief='flat',bd=0).pack(side='right')
         label(panel,item['title'],'#172842',12,True).pack(fill='x',pady=(8,4))
         label(panel,item['sender']+'   ·   '+item['project'],'#485e78').pack(fill='x')
@@ -185,13 +188,13 @@ class Shell:
         if self.upgrade:
             self.upgrade.destroy()
         box=self.upgrade=tk.Toplevel(self.root)
-        box.title('YU Work 업데이트')
+        box.title(branding.NAME+' 업데이트')
         box.configure(bg='white',padx=22,pady=18)
         box.attributes('-topmost',True)
         box.resizable(False,False)
         tk.Label(box,text='새 버전이 준비되었습니다',fg='#153974',bg='white',
                  font=('Malgun Gothic',13,'bold')).pack(anchor='w')
-        tk.Label(box,text=f"YU Work  {updates.VERSION}  →  {info['version']}",fg='#364761',bg='white',
+        tk.Label(box,text=f"{branding.NAME}  {updates.VERSION}  →  {info['version']}",fg='#364761',bg='white',
                  font=('Malgun Gothic',10)).pack(anchor='w',pady=(7,0))
         status=tk.Label(box,bg='white',fg='#506681',justify='left',font=('Malgun Gothic',10))
         status.pack(anchor='w',pady=(9,17))
@@ -357,10 +360,12 @@ def self_test():
         assert item['id']==1 and item['round']==0
         root=tk.Tk()
         shell=Shell(app,srv,root)
+        assert root.title()==branding.TITLE and shell.menu.entrycget(0,'label')==branding.NAME+' 열기'
         shell.launch=lambda:None
         shell.popup(item)
         shell.active.withdraw()
         panel=shell.active.winfo_children()[0]
+        assert any(isinstance(w,tk.Label) and w.cget('text')==branding.SUBTITLE for w in panel.winfo_children())
         actions=[b for b in panel.winfo_children() if isinstance(b,tk.Button)]
         assert [b.cget('text') for b in actions]==['세부내용 확인하기']
         actions[0].invoke()

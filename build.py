@@ -4,6 +4,8 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+from branding import NAME, SUBTITLE
+from updates import VERSION,version
 
 here=Path(__file__).resolve().parent
 web=here/'web' if (here/'web').is_dir() else here
@@ -12,8 +14,18 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--config',type=Path)
     a=parser.parse_args()
+    info=Path('build/version-info.txt').resolve()
+    info.parent.mkdir(exist_ok=True)
+    values={'FileDescription':NAME,'ProductName':NAME,'Comments':SUBTITLE,
+            'ProductVersion':VERSION,'FileVersion':VERSION,'OriginalFilename':'YUWork.exe'}
+    entries=','.join(f'StringStruct({k!r},{v!r})' for k,v in values.items())
+    numeric=(*version(VERSION),0)
+    info.write_text(f"VSVersionInfo(ffi=FixedFileInfo(filevers={numeric},prodvers={numeric},mask=0x3f,"
+                    f"flags=0,OS=0x40004,fileType=1,subtype=0,date=(0,0)),kids=[StringFileInfo(["
+                    f"StringTable('041204B0',[{entries}])]),VarFileInfo([VarStruct('Translation',[1042,1200])])])",
+                    encoding='utf8')
     cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--onefile','--windowed',
-         '--name','YUWork','--noupx','--log-level','WARN']
+         '--name','YUWork','--version-file',str(info),'--noupx','--log-level','WARN']
     for name in ('app.js','index.html','icons.js','style.css','PretendardVariable.ttf',
                  'Pretendard-LICENSE.txt','Lucide-LICENSE.txt','yu-mark.png'):
         if (web/name).is_file():

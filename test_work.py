@@ -381,7 +381,7 @@ class TestReviewAndProjects(unittest.TestCase):
         a.update('newProject',dict(parent='1',label='Work A'))
         with self.assertRaises(Error): a.update('newProject',dict(parent=1,label='work a'))
         a.update('newProject',dict(parent=1,label='Work B'))
-        for parent in [1,5,-1,'1/0']:
+        for parent in [5,-1,'1/0']:
             with self.assertRaises(Error): a.update('newProject',dict(parent=parent,label='C'))
         a.update('newProject',dict(parent=0,label='C'))
         a.update('newProject',dict(label='Third'))
@@ -398,6 +398,72 @@ class TestReviewAndProjects(unittest.TestCase):
         self.assertIsNone(task(a.data,1)['child'])
         self.reviewer.sync()
         self.assertEqual(a.data,self.reviewer.data)
+
+
+    def test_menu_order_and_tasks_across_projects(self):
+        a,b=self.admin,self.reviewer
+        a.update('newProject',dict(label='Other'))
+        for i in range(18):
+            a.update('newProject',dict(parent=0,label=f'Program {i}'))
+        a.update('new',dict(self.new,child='17',reviewer=1))
+        self.act(a,'ack')
+        self.act(a,'begin',due=DATE)
+        self.act(a,'submit',memo='Draft')
+        self.act(b,'feedback',feedback='Review',due=LATER)
+        self.act(a,'ack')
+        self.act(a,'begin',due=LATER)
+        self.act(a,'submit',memo='Final')
+        self.act(b,'finish')
+        a.update('new',dict(self.new,child='17',reviewer=1))
+        a.update('new',dict(self.new,child='0',reviewer=1))
+        history=task(a.data,1)
+        info=dict(parent=0,target=0,child=17,position=0,menuRev=a.data['menuRev'])
+        a.update('moveMenu',info)
+        self.assertEqual(a.data['childOrders']['0'],[17,*range(17)])
+        self.assertEqual(history,task(a.data,1))
+        with self.assertRaises(Error): a.update('moveMenu',dict(info,position=1))
+        a.update('moveMenu',dict(parent=1,target=1,child='',position=0,menuRev=a.data['menuRev']))
+        self.assertEqual(a.data['projectOrder'],[1,0])
+        a.update('newProject',dict(parent=1,label='Existing'))
+        info=dict(info,target=1,menuRev=a.data['menuRev'],affected=1)
+        with self.assertRaises(Error): a.update('moveMenu',info)
+        result=b.update('moveMenu',dict(info,affected=2))
+        self.assertEqual(result,dict(parent=1,child=1,affected=2))
+        a.sync()
+        self.assertEqual(a.data['childOrders']['1'],[1,0])
+        self.assertEqual(a.data['childOrders']['0'],list(range(17)))
+        moved=task(a.data,1)
+        self.assertEqual(moved['events'][:-1],history['events'])
+        self.assertEqual(moved['events'][-1]['what'],'하위 메뉴 이동')
+        self.assertEqual(moved,dict(history,p=1,child=1,version=history['version']+1,events=moved['events']))
+        self.assertEqual((task(a.data,2)['p'],task(a.data,2)['child']),(1,1))
+        self.assertEqual((task(a.data,3)['p'],task(a.data,3)['child']),(0,0))
+        with self.assertRaises(Error): a.update('new',dict(self.new,child=17,reviewer=1))
+        a.update('newProject',dict(parent=0,label='Program 17'))
+        a.update('new',dict(self.new,p=1,child=1,reviewer=1))
+        self.assertEqual(task(a.data,4)['child'],1)
+        with self.assertRaises(Error):
+            a.update('moveMenu',dict(info,parent=1,target=0,child=1,menuRev=a.data['menuRev'],affected=3))
+        self.other.sync()
+        self.assertEqual(self.other.data,a.data)
+
+    def test_navigation_is_per_account_and_persistent(self):
+        import branding
+        with tempfile.TemporaryDirectory() as p:
+            desktop=Desktop(Path(p),{})
+            self.assertEqual(desktop.state()['appName'],branding.NAME)
+            self.assertEqual(desktop.state()['appSubtitle'],branding.SUBTITLE)
+            desktop.start(self.admin)
+            order=dict(work=['mine','sent','review','today','all'],groups=['staff','projects'])
+            desktop.dispatch('prefs',dict(session=desktop.session,navigation=order))
+            with self.assertRaises(Error):
+                desktop.dispatch('prefs',dict(session=desktop.session,navigation=dict(order,work=['all'])))
+            other=Desktop(Path(p),{})
+            other.start(self.admin)
+            self.assertEqual(other.state()['navigation'],order)
+            self.reviewer.sync()
+            other.start(self.reviewer)
+            self.assertEqual(other.state()['navigation'],{})
 
 
 class TestUpdates(unittest.TestCase):
